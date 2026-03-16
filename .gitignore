@@ -1,0 +1,22 @@
+# Secrets & credentials
+.env
+token.json
+credentials.json
+
+# Personal / sensitive data
+targets.csv
+contacted.json
+resume.pdf
+
+# Claude project files
+.claude/
+
+# Python artifacts
+__pycache__/
+venv/
+*.pyc
+*.pyo
+.cache/
+
+# macOS
+.DS_Store

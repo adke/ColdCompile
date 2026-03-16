@@ -1,0 +1,13 @@
+langgraph
+langchain-openai
+tqdm
+langchain-core
+langchain-community
+tavily-python
+google-api-python-client
+google-auth-oauthlib
+google-auth-httplib2
+requests
+pypdf
+python-dotenv
+dnspython
