@@ -258,16 +258,18 @@ def resume_node(state: OutreachState) -> dict:
 class ColdEmail(BaseModel):
     subject: str = Field(
         description=(
-            "Short, attention grabbing email subject line under 70 characters. "
-            "It must feel specific to the company and make the reader curious "
-            "enough to open the email. Reference a concrete detail: the company "
-            "name, a product, a technical domain they work in, or a recent "
-            "initiative. Do NOT use any dashes, hyphens, pipes, slashes, or "
-            "separator characters. Do NOT use generic phrases like 'Quick "
-            "Question', 'Reaching Out', 'Inquiry', 'Opportunity', or "
+            "Email subject line. MUST be 6 to 9 words. NEVER exceed 9 words. "
+            "If you write more than 9 words the email will BREAK and the "
+            "recipient will see a mangled subject. This is critical. "
+            "You will be fired if the subject exceeds 9 words. "
+            "Count your words before responding. "
+            "Make it specific to the company: mention the company name plus a "
+            "product, technical domain, or initiative. "
+            "Do NOT use dashes, pipes, slashes, or separators. "
+            "Do NOT use generic words like 'Inquiry', 'Opportunity', or "
             "'Introduction'. "
-            "Good examples: 'New Grad SWE Interested in Stripe's Payment Infra', "
-            "'UWaterloo Grad Who Loves Building Search at Scale'"
+            "Examples: 'New Grad SWE Interested in Stripe Payments', "
+            "'UWaterloo Grad Excited About Datadog Observability'"
         )
     )
     body: str = Field(
@@ -363,8 +365,7 @@ def write_node(state: OutreachState) -> dict:
         subject = subject.replace("\u2014", " ").replace("\u2013", " ").replace(" - ", " ")
         subject = subject.replace(" | ", " ").replace(" / ", " ")
         subject = re.sub(r"\s{2,}", " ", subject).strip()
-        if len(subject) > 70:
-            subject = subject[:70].rsplit(" ", 1)[0]
+        print(f"  [write] Subject ({len(subject)} chars): {subject}")
         return {"email_subject": subject, "email_draft": body}
     except Exception as e:
         print(f"  [write] Error: {e}")
