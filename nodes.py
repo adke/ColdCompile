@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import base64
@@ -16,7 +17,9 @@ from pydantic import BaseModel, Field
 from state import OutreachState
 from contact_providers import discover_contact
 from email_verifier import verify_email_smtp
-from cache import read_cache, write_cache
+from cache import read_cache, write_cache, run_stats
+
+logger = logging.getLogger(__name__)
 
 RESEARCH_TTL = 168  # 7 days
 
@@ -97,19 +100,23 @@ def _extract_domain(urls: list[str], company_name: str = "") -> str:
 # Node 1: Research — Tavily web search for company tech context
 # ---------------------------------------------------------------------------
 def research_node(state: OutreachState) -> dict:
+    company = state["company_name"]
+    logger.info("[research] Starting for %s", company)
     try:
-        # Check cache first
-        cache_key = f"{state['company_name']} research"
+        cache_key = f"{company} research"
         cached = read_cache("tavily", cache_key, ttl_hours=RESEARCH_TTL)
         if cached:
+            logger.info("[research] Using cached research for %s", company)
             return {
                 "company_context": cached.get("context", ""),
                 "company_domain": cached.get("domain", ""),
             }
 
+        logger.info("[tavily] API call -> research search for '%s'", company)
+        run_stats["tavily_api_calls"] += 1
         client = TavilyClient(api_key=os.environ["TAVILY_API_KEY"])
         response = client.search(
-            query=f"{state['company_name']} engineering tech stack culture",
+            query=f"{company} engineering tech stack culture",
             search_depth="basic",
             max_results=5,
         )
@@ -118,13 +125,14 @@ def research_node(state: OutreachState) -> dict:
         context = "\n\n".join(snippets)[:3000]
 
         urls = [r.get("url", "") for r in results]
-        domain = _extract_domain(urls, state["company_name"])
+        domain = _extract_domain(urls, company)
+        logger.info("[research] Got %d results for %s (domain: %s)", len(results), company, domain or "none")
 
         write_cache("tavily", cache_key, {"context": context, "domain": domain})
 
         return {"company_context": context, "company_domain": domain}
     except Exception as e:
-        print(f"  [research] Error: {e}")
+        logger.error("[research] Error for %s: %s", company, e)
         return {"company_context": "", "company_domain": ""}
 
 
@@ -132,6 +140,7 @@ def research_node(state: OutreachState) -> dict:
 # Node 2: Classify — Industry and technology classification
 # ---------------------------------------------------------------------------
 def classify_node(state: OutreachState) -> dict:
+    logger.info("[classify] Classifying %s", state["company_name"])
     try:
         llm = _get_llm()
         messages = [
@@ -154,9 +163,10 @@ def classify_node(state: OutreachState) -> dict:
         lines = response.content.strip().split("\n", 1)
         industry = lines[0].strip()
         tech_focus = lines[1].strip() if len(lines) > 1 else ""
+        logger.info("[classify] %s -> %s", state["company_name"], industry)
         return {"company_industry": f"{industry}, {tech_focus}" if tech_focus else industry}
     except Exception as e:
-        print(f"  [classify] Error: {e}")
+        logger.error("[classify] Error for %s: %s", state["company_name"], e)
         return {"company_industry": "Unknown"}
 
 
@@ -164,6 +174,7 @@ def classify_node(state: OutreachState) -> dict:
 # Node 3: Discover Contact — Fallback chain (replaces hunter_node)
 # ---------------------------------------------------------------------------
 def discover_contact_node(state: OutreachState) -> dict:
+    logger.info("[discover_contact] Finding contact for %s", state["company_name"])
     contacted = list(state.get("contacted_emails") or [])
 
     contact, status = discover_contact(
@@ -173,7 +184,9 @@ def discover_contact_node(state: OutreachState) -> dict:
     )
 
     if contact:
+        logger.info("[discover_contact] Found: %s <%s> [%s]", contact["name"], contact["email"], contact["source"])
         return {"lead": contact, "status": status}
+    logger.info("[discover_contact] No lead found for %s", state["company_name"])
     return {"status": "no_lead_found"}
 
 
@@ -183,26 +196,27 @@ def discover_contact_node(state: OutreachState) -> dict:
 def verify_node(state: OutreachState) -> dict:
     lead = state.get("lead")
     if not lead or not lead.get("email"):
+        logger.info("[verify] No email to verify, marking bounced")
         return {"status": "bounced"}
 
-    # Skip verification for Hunter contacts (already verified)
     if lead.get("source") == "hunter":
+        logger.info("[verify] Skipping SMTP check for Hunter-verified %s", lead["email"])
         return {"status": "pending"}
 
     try:
+        logger.info("[verify] SMTP checking %s", lead["email"])
         result = verify_email_smtp(lead["email"])
+        logger.info("[verify] %s -> %s", lead["email"], result)
         if result == "valid":
             return {"status": "pending"}
         elif result == "catch_all":
-            # Accept catch-all if we used a Hunter-confirmed pattern
             if lead.get("source") == "tavily":
                 return {"status": "pending"}
             return {"status": "bounced"}
         else:
             return {"status": "bounced"}
     except Exception as e:
-        # On verification failure, continue optimistically
-        print(f"  [verify] Error (continuing anyway): {e}")
+        logger.warning("[verify] Error for %s (continuing anyway): %s", lead["email"], e)
         return {"status": "pending"}
 
 
@@ -210,6 +224,7 @@ def verify_node(state: OutreachState) -> dict:
 # Node 5: Resume Router — Match most relevant internship to company
 # ---------------------------------------------------------------------------
 def resume_node(state: OutreachState) -> dict:
+    logger.info("[resume] Selecting best experience for %s", state["company_name"])
     try:
         llm = _get_writing_llm()
         messages = [
@@ -258,9 +273,10 @@ def resume_node(state: OutreachState) -> dict:
             ),
         ]
         response = llm.invoke(messages)
+        logger.info("[resume] Selected experience for %s (%d chars)", state["company_name"], len(response.content))
         return {"selected_internship": response.content}
     except Exception as e:
-        print(f"  [resume] Error: {e}")
+        logger.error("[resume] Error for %s: %s", state["company_name"], e)
         return {"selected_internship": ""}
 
 
@@ -423,10 +439,10 @@ def write_node(state: OutreachState) -> dict:
         subject = subject.replace("\u2014", " ").replace("\u2013", " ").replace(" - ", " ")
         subject = subject.replace(" | ", " ").replace(" / ", " ")
         subject = re.sub(r"\s{2,}", " ", subject).strip()
-        print(f"  [write] Subject ({len(subject)} chars): {subject}")
+        logger.info("[write] Subject for %s: %s", state["company_name"], subject)
         return {"email_subject": subject, "email_draft": body}
     except Exception as e:
-        print(f"  [write] Error: {e}")
+        logger.error("[write] Error for %s: %s", state["company_name"], e)
         return {"email_subject": "", "email_draft": ""}
 
 
@@ -434,6 +450,7 @@ def write_node(state: OutreachState) -> dict:
 # Node 7: Gmail — Create draft in Gmail
 # ---------------------------------------------------------------------------
 def gmail_node(state: OutreachState) -> dict:
+    logger.info("[gmail] Creating draft for %s", state["company_name"])
     try:
         lead = state.get("lead") or {}
         lead_email = lead.get("email", "")
@@ -457,9 +474,9 @@ def gmail_node(state: OutreachState) -> dict:
             userId="me", body={"message": {"raw": encoded}}
         ).execute()
 
-        print(f"  [gmail] Draft created for {lead_email}")
+        logger.info("[gmail] Draft created for %s <%s>", lead_name, lead_email)
         return {"status": "drafted"}
 
     except Exception as e:
-        print(f"  [gmail] Error: {e}")
+        logger.error("[gmail] Error for %s: %s", state["company_name"], e)
         return {"status": "drafted"}

@@ -1,10 +1,16 @@
 import hashlib
 import json
+import logging
 import os
+from collections import defaultdict
 from datetime import datetime, timezone
 from functools import wraps
 
+logger = logging.getLogger(__name__)
+
 CACHE_DIR = os.path.join(os.path.dirname(__file__), ".cache")
+
+run_stats: dict[str, int] = defaultdict(int)
 
 
 def _cache_path(namespace: str, key: str) -> str:
@@ -15,6 +21,8 @@ def _cache_path(namespace: str, key: str) -> str:
 def read_cache(namespace: str, key: str, ttl_hours: int = 168) -> dict | None:
     path = _cache_path(namespace, key)
     if not os.path.exists(path):
+        logger.debug("Cache MISS [%s] %s (no entry)", namespace, key)
+        run_stats["cache_misses"] += 1
         return None
     try:
         with open(path) as f:
@@ -22,9 +30,14 @@ def read_cache(namespace: str, key: str, ttl_hours: int = 168) -> dict | None:
         ts = datetime.fromisoformat(entry["timestamp"])
         age_hours = (datetime.now(timezone.utc) - ts).total_seconds() / 3600
         if age_hours > ttl_hours:
+            logger.debug("Cache MISS [%s] %s (expired, %.1fh old)", namespace, key, age_hours)
+            run_stats["cache_misses"] += 1
             return None
+        logger.info("Cache HIT  [%s] %s (%.1fh old)", namespace, key, age_hours)
+        run_stats["cache_hits"] += 1
         return entry["data"]
     except (json.JSONDecodeError, KeyError):
+        run_stats["cache_misses"] += 1
         return None
 
 
@@ -37,6 +50,7 @@ def write_cache(namespace: str, key: str, data: dict) -> None:
     }
     with open(path, "w") as f:
         json.dump(entry, f, indent=2)
+    logger.debug("Cache WRITE [%s] %s", namespace, key)
 
 
 def cached(namespace: str, ttl_hours: int = 168):

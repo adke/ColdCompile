@@ -1,5 +1,6 @@
 import csv
 import json
+import logging
 import os
 import sys
 import time
@@ -12,6 +13,7 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.types import RetryPolicy
 
 from state import OutreachState
+from cache import run_stats
 from nodes import (
     research_node,
     classify_node,
@@ -23,6 +25,13 @@ from nodes import (
 )
 
 load_dotenv()
+
+LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
+logging.basicConfig(
+    level=getattr(logging, LOG_LEVEL, logging.INFO),
+    format="%(asctime)s %(levelname)-5s %(name)s | %(message)s",
+    datefmt="%H:%M:%S",
+)
 
 CONTACTED_PATH = "contacted.json"
 
@@ -183,4 +192,13 @@ if __name__ == "__main__":
             tqdm.write("  Waiting 1s...")
             time.sleep(1)
 
-    print("\nDone!")
+    print("\n" + "=" * 50)
+    print("RUN SUMMARY")
+    print("=" * 50)
+    print(f"  Companies processed : {len(rows)}")
+    print(f"  Tavily API calls    : {run_stats['tavily_api_calls']}")
+    print(f"  Hunter API calls    : {run_stats['hunter_api_calls']}")
+    print(f"  Cache hits          : {run_stats['cache_hits']}")
+    print(f"  Cache misses        : {run_stats['cache_misses']}")
+    print("=" * 50)
+    print("Done!")

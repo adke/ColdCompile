@@ -1,9 +1,12 @@
+import logging
 import smtplib
 import socket
 
 import dns.resolver
 
 from cache import read_cache, write_cache
+
+logger = logging.getLogger(__name__)
 
 SMTP_TTL_HOURS = 720  # 30 days
 
@@ -15,9 +18,12 @@ def verify_email_smtp(email: str) -> str:
     """
     hit = read_cache("smtp", email, ttl_hours=SMTP_TTL_HOURS)
     if hit is not None:
+        logger.info("[smtp] Using cached result for %s -> %s", email, hit["result"])
         return hit["result"]
 
+    logger.debug("[smtp] Performing live SMTP check for %s", email)
     result = _do_smtp_check(email)
+    logger.info("[smtp] %s -> %s", email, result)
     write_cache("smtp", email, {"result": result})
     return result
 

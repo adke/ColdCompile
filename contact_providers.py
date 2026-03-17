@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 
@@ -6,9 +7,11 @@ from tavily import TavilyClient
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage
 
-from cache import read_cache, write_cache
+from cache import read_cache, write_cache, run_stats
 from rate_limiter import RateLimiter
 from email_verifier import verify_email_smtp
+
+logger = logging.getLogger(__name__)
 
 HUNTER_TTL = 168  # 7 days
 TAVILY_TTL = 168  # 7 days
@@ -37,16 +40,22 @@ class HunterProvider:
         if cached:
             contact = _pick_from_hunter_cache(cached, exclude)
             if contact:
+                logger.info("[hunter] Using cached contact for %s -> %s", company, contact["email"])
                 return contact
             if cached.get("exhausted"):
+                logger.debug("[hunter] Cache exhausted for %s, no new contacts", company)
                 return None
 
         if not hunter_limiter.can_call():
+            logger.warning("[hunter] Rate limit reached (%d/%d used), skipping API call for %s",
+                           hunter_limiter.limit - hunter_limiter.remaining(), hunter_limiter.limit, company)
             return None
 
         offset = len(cached.get("emails", [])) if cached else 0
 
         try:
+            logger.info("[hunter] API call -> domain-search for '%s' (offset=%d)", company, offset)
+            run_stats["hunter_api_calls"] += 1
             resp = http_requests.get(
                 "https://api.hunter.io/v2/domain-search",
                 params={
@@ -62,6 +71,8 @@ class HunterProvider:
 
             data = resp.json().get("data", {})
             new_emails = data.get("emails", [])
+            logger.info("[hunter] Got %d emails for %s (domain: %s)",
+                        len(new_emails), company, data.get("domain", "?"))
 
             existing_emails = cached.get("emails", []) if cached else []
             merged_emails = existing_emails + new_emails
@@ -77,7 +88,7 @@ class HunterProvider:
             return _pick_from_hunter_cache(cache_entry, exclude)
 
         except Exception as e:
-            print(f"  [hunter] API error: {e}")
+            logger.error("[hunter] API error for %s: %s", company, e)
             return None
 
     @staticmethod
@@ -116,14 +127,17 @@ class TavilyPeopleProvider:
         """Search for people via Tavily, generate email using confirmed pattern."""
         names = _tavily_find_people(company, target_role)
         if not names:
+            logger.debug("[tavily-people] No names found for %s", company)
             return None
 
         for name, title in names:
             email = _apply_pattern(name, domain, pattern)
             if not email or email in exclude:
                 continue
+            logger.debug("[tavily-people] Verifying generated email: %s", email)
             result = verify_email_smtp(email)
             if result in ("valid", "catch_all"):
+                logger.info("[tavily-people] Found contact: %s <%s>", name, email)
                 return {
                     "name": name,
                     "email": email,
@@ -138,12 +152,17 @@ def _tavily_find_people(company: str, target_role: str) -> list[tuple[str, str]]
     cache_key = f"{company} {target_role} people"
     cached = read_cache("tavily", cache_key, ttl_hours=TAVILY_TTL)
     if cached:
-        return [tuple(p) for p in cached.get("people", [])]
+        people = [tuple(p) for p in cached.get("people", [])]
+        logger.info("[tavily] Using cached people search for %s (%d people)", company, len(people))
+        return people
 
     if not tavily_limiter.can_call():
+        logger.warning("[tavily] Rate limit reached, skipping people search for %s", company)
         return []
 
     try:
+        logger.info("[tavily] API call -> people search for '%s %s'", company, target_role)
+        run_stats["tavily_api_calls"] += 1
         client = TavilyClient(api_key=os.environ["TAVILY_API_KEY"])
         response = client.search(
             query=f'"{company}" {target_role} site:linkedin.com',
@@ -157,10 +176,10 @@ def _tavily_find_people(company: str, target_role: str) -> list[tuple[str, str]]
         )
 
         if not snippets.strip():
+            logger.info("[tavily] No results for people search: %s", company)
             write_cache("tavily", cache_key, {"people": []})
             return []
 
-        # Use LLM to extract names and titles
         llm = _get_llm()
         messages = [
             SystemMessage(
@@ -176,11 +195,12 @@ def _tavily_find_people(company: str, target_role: str) -> list[tuple[str, str]]
         ]
         resp = llm.invoke(messages)
         people = _parse_people(resp.content)
+        logger.info("[tavily] Found %d people for %s", len(people), company)
         write_cache("tavily", cache_key, {"people": people})
         return people
 
     except Exception as e:
-        print(f"  [tavily-people] Error: {e}")
+        logger.error("[tavily-people] Error for %s: %s", company, e)
         return []
 
 
@@ -242,25 +262,30 @@ def discover_contact(
     Returns (contact_dict, status) where status is 'pending' or 'no_lead_found'.
     """
     exclude = set(contacted_emails)
+    logger.info("[discover] Starting contact discovery for %s (excluding %d emails)", company, len(exclude))
 
     # 1. Hunter (cache-first)
     contact = HunterProvider.find_contact(company, exclude)
     if contact:
+        logger.info("[discover] Found via Hunter: %s <%s>", contact["name"], contact["email"])
         return contact, "pending"
 
     # 2. Check for Hunter-confirmed pattern (needed for providers 2 & 3)
     pattern_info = HunterProvider.get_cached_pattern(company)
     if not pattern_info:
-        # No confirmed pattern — cannot generate emails safely
+        logger.info("[discover] No Hunter pattern for %s, cannot generate emails", company)
         return None, "no_lead_found"
 
     domain, pattern = pattern_info
+    logger.debug("[discover] Using Hunter pattern: %s@%s", pattern, domain)
 
     # 3. Tavily people search + confirmed pattern
     contact = TavilyPeopleProvider.find_contact(
         company, target_role, domain, pattern, exclude
     )
     if contact:
+        logger.info("[discover] Found via Tavily+pattern: %s <%s>", contact["name"], contact["email"])
         return contact, "pending"
 
+    logger.info("[discover] No contact found for %s", company)
     return None, "no_lead_found"
