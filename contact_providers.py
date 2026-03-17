@@ -33,16 +33,18 @@ class HunterProvider:
     @staticmethod
     def find_contact(company: str, exclude: set[str]) -> dict | None:
         """Return a single Contact dict or None."""
-        # Check cache first
         cached = read_cache("hunter", company, ttl_hours=HUNTER_TTL)
         if cached:
             contact = _pick_from_hunter_cache(cached, exclude)
             if contact:
                 return contact
+            if cached.get("exhausted"):
+                return None
 
-        # Cache miss or all cached contacts exhausted — call API if budget allows
         if not hunter_limiter.can_call():
             return None
+
+        offset = len(cached.get("emails", [])) if cached else 0
 
         try:
             resp = http_requests.get(
@@ -51,7 +53,7 @@ class HunterProvider:
                     "company": company,
                     "api_key": os.environ["HUNTER_API_KEY"],
                     "limit": 10,
-                    "offset": 0,
+                    "offset": offset,
                 },
                 timeout=15,
             )
@@ -59,10 +61,16 @@ class HunterProvider:
             hunter_limiter.record_call()
 
             data = resp.json().get("data", {})
+            new_emails = data.get("emails", [])
+
+            existing_emails = cached.get("emails", []) if cached else []
+            merged_emails = existing_emails + new_emails
+
             cache_entry = {
-                "domain": data.get("domain", ""),
-                "pattern": data.get("pattern", ""),
-                "emails": data.get("emails", []),
+                "domain": data.get("domain", "") or (cached or {}).get("domain", ""),
+                "pattern": data.get("pattern", "") or (cached or {}).get("pattern", ""),
+                "emails": merged_emails,
+                "exhausted": len(new_emails) < 10,
             }
             write_cache("hunter", company, cache_entry)
 
