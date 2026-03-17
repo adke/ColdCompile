@@ -40,6 +40,16 @@ def _get_llm(temperature: float = 0.0) -> ChatOpenAI:
     )
 
 
+def _get_writing_llm(temperature: float = 0.0) -> ChatOpenAI:
+    """Return a more capable LLM for resume selection and email writing."""
+    return ChatOpenAI(
+        model="qwen2.5:14b",
+        base_url="http://localhost:11434/v1",
+        api_key="ollama",
+        temperature=temperature,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Gmail OAuth helper
 # ---------------------------------------------------------------------------
@@ -201,39 +211,41 @@ def verify_node(state: OutreachState) -> dict:
 # ---------------------------------------------------------------------------
 def resume_node(state: OutreachState) -> dict:
     try:
-        llm = _get_llm()
+        llm = _get_writing_llm()
         messages = [
             SystemMessage(
                 content=(
-                    "You are a career advisor helping a new-grad software engineer select "
-                    "the most relevant experience for a cold email.\n\n"
-                    "CANDIDATE PROFILE:\n"
-                    "- Adish Shah, Computer Engineering student at University of Waterloo "
-                    "(graduating August 2026, 3.7 GPA)\n"
-                    "- Seeking full-time Software Engineer roles starting September 2026\n\n"
-                    "IMPORTANT CONSTRAINT:\n"
-                    "You may ONLY reference these two most recent internships:\n"
-                    "1. Boosted.ai — the candidate's experience at Boosted.ai\n"
-                    "2. CharacterQuilt — the candidate's experience at CharacterQuilt\n"
-                    "Do NOT reference any other internships or work experiences from the "
-                    "resume. All older experiences are outdated and must be ignored.\n\n"
-                    "YOUR TASK:\n"
-                    "Given the candidate's resume and information about the target company, "
-                    "select the ONE experience from the two above that best aligns with "
-                    "the company's engineering work. Consider:\n"
-                    "1. Technology overlap (languages, frameworks, cloud platforms)\n"
-                    "2. Domain relevance (e.g., AI/ML work for an ML company, infrastructure "
-                    "work for a cloud company)\n"
-                    "3. Impact and scale of the work done\n\n"
-                    "Synthesize the key achievements from that single experience into 2-3 "
-                    "sentences. Include:\n"
-                    "- The company/project name and role\n"
-                    "- Specific technologies used that overlap with the target company\n"
-                    "- A quantifiable achievement or concrete outcome if available\n\n"
-                    "Do NOT invent skills or achievements not present in the resume. "
-                    "Do NOT mention multiple internships -- pick only the strongest match "
-                    "from Boosted.ai or CharacterQuilt.\n"
-                    "Output ONLY the 2-3 sentence summary."
+                    "You are a career advisor extracting concrete, impact-driven experience "
+                    "summaries for cold outreach emails.\n\n"
+                    "CANDIDATE: Adish Shah, Computer Engineering at University of Waterloo "
+                    "(graduating August 2026, 3.7 GPA). Seeking full-time SWE roles starting "
+                    "September 2026.\n\n"
+                    "ALLOWED EXPERIENCES (pick exactly ONE):\n"
+                    "1. Boosted.ai\n"
+                    "2. CharacterQuilt\n"
+                    "All other resume entries are outdated. Ignore them completely.\n\n"
+                    "SELECTION CRITERIA (in priority order):\n"
+                    "1. Technology overlap with the target company (languages, frameworks, "
+                    "infrastructure)\n"
+                    "2. Domain relevance (AI/ML for ML companies, infra for cloud companies, "
+                    "etc.)\n"
+                    "3. Scale and measurable impact of the work\n\n"
+                    "OUTPUT REQUIREMENTS:\n"
+                    "Write exactly 2-3 sentences following this pattern:\n"
+                    "  Sentence 1: 'At [Company], as a [role], I [what you built/did] using "
+                    "[specific technologies from the resume that overlap with the target].'\n"
+                    "  Sentence 2: 'This resulted in [quantifiable outcome: percentage "
+                    "improvement, latency reduction, users impacted, data scale, etc.].'\n"
+                    "  Sentence 3 (optional): One more concrete achievement or technical "
+                    "detail that maps to what the target company does.\n\n"
+                    "HARD RULES:\n"
+                    "- You MUST include at least one number or metric from the resume "
+                    "(do NOT invent metrics).\n"
+                    "- You MUST name specific technologies from the resume, not generic "
+                    "categories.\n"
+                    "- Do NOT use buzzwords like 'leveraged', 'utilized', 'spearheaded'.\n"
+                    "- Do NOT mention both internships. Pick the single strongest match.\n"
+                    "- Output ONLY the 2-3 sentence summary, nothing else."
                 )
             ),
             HumanMessage(
@@ -274,9 +286,15 @@ class ColdEmail(BaseModel):
     )
     body: str = Field(
         description=(
-            "The email body as flowing prose, 5-7 sentences. Do NOT include any "
-            "greeting (no Hi/Hello/Dear) or sign-off (no Best/Regards/Sincerely/"
-            "Adish Shah). Those are added by the system automatically."
+            "The email body as flowing prose, 5-7 sentences. MUST contain ALL of "
+            "these in order: (1) a self-introduction naming Adish Shah and UWaterloo "
+            "Computer Engineering, (2) a specific reference to something concrete "
+            "about the company from the provided research context, (3) relevant "
+            "internship experience with at least one quantifiable impact or metric, "
+            "(4) why this experience makes the candidate a strong fit for THIS "
+            "company's work, (5) a clear ask (15-min chat or new grad openings). "
+            "Do NOT include any greeting (no Hi/Hello/Dear) or sign-off "
+            "(no Best/Regards/Sincerely/Adish Shah). Those are added automatically."
         )
     )
 
@@ -287,7 +305,7 @@ def write_node(state: OutreachState) -> dict:
         lead_name = lead.get("name", "")
         lead_position = lead.get("position", "")
 
-        llm = _get_llm(temperature=0.7)
+        llm = _get_writing_llm(temperature=0.7)
         structured_llm = llm.with_structured_output(ColdEmail)
 
         recipient_desc = f"{lead_name}"
@@ -298,42 +316,82 @@ def write_node(state: OutreachState) -> dict:
         messages = [
             SystemMessage(
                 content=(
-                    "You are writing a cold outreach email from Adish Shah, a new-grad "
-                    "software engineer, to a hiring decision-maker. The goal is to express "
-                    "interest in a full-time Software Engineer position starting September "
-                    "2026 and request a brief conversation.\n\n"
-                    "RULES FOR THE BODY:\n"
-                    "1. Write 5-7 sentences covering:\n"
-                    "   * A specific, genuine reason for reaching out to THIS company "
-                    "(reference something concrete from the company context, such as a "
-                    "product, technology choice, recent initiative, or engineering blog "
-                    "post)\n"
-                    "   * The candidate's most relevant experience (weave the provided "
-                    "experience summary in naturally, do not copy paste it)\n"
-                    "   * That the candidate is graduating from University of Waterloo in "
-                    "August 2026 with a Computer Engineering degree and is seeking a "
-                    "full-time SWE role starting September 2026\n"
-                    "   * A clear, low friction ask: a 15 minute call or whether the team "
-                    "is open to new grad applications\n"
-                    "2. TONE AND STYLE (critical):\n"
-                    "   * Write like a real person typing a quick, thoughtful email, not "
-                    "like a template or a language model. Vary your sentence length and "
-                    "structure. Use casual connectors ('I noticed', 'Figured I would reach "
-                    "out', 'Would love to') instead of stiff formal phrasing.\n"
-                    "   * Be professional, direct, and confident. Write as a peer, not a "
-                    "supplicant. Do NOT be desperate or overly humble.\n"
-                    "   * Avoid formulaic AI patterns: no em dashes, no semicolons, no "
-                    "overly parallel sentence structures, no 'leveraging', 'utilizing', "
-                    "'passionate about', 'thrive', 'delve', 'I am excited to', or similar "
-                    "overused phrases.\n"
-                    "   * NEVER use the dash character anywhere in the email. Replace "
-                    "dashes with commas, periods, or rephrase the sentence.\n"
-                    "3. Do NOT use generic flattery ('I have always admired...', "
-                    "'I am a huge fan...'). Be specific or say nothing.\n"
-                    "4. CRITICAL: Do NOT include ANY greeting or sign-off in the body. "
-                    "No 'Hi', 'Hello', 'Dear' at the start. No 'Best', 'Regards', "
-                    "'Sincerely', or name at the end. These are added by the system.\n"
-                    "5. Do NOT use bullet points, lists, or dashes. Write in flowing prose."
+                    "You are writing a cold outreach email from Adish Shah to a hiring "
+                    "decision-maker. Your goal: get a reply by showing genuine knowledge "
+                    "of the company, demonstrating relevant experience with real impact, "
+                    "and making a low-friction ask.\n\n"
+                    "===== REQUIRED EMAIL STRUCTURE (follow this exactly) =====\n\n"
+                    "SECTION 1: INTRODUCTION + COMPANY HOOK (2 sentences)\n"
+                    "Sentence 1: Introduce yourself. You are Adish Shah, a Computer "
+                    "Engineering student at the University of Waterloo graduating in "
+                    "August 2026.\n"
+                    "Sentence 2: Reference something SPECIFIC about this company from the "
+                    "provided context. This must be a concrete detail: a named product, a "
+                    "specific technology choice, an engineering blog post title, a recent "
+                    "initiative, or a technical challenge the company is known for. "
+                    "Generic statements like 'your innovative work' or 'your engineering "
+                    "culture' are FORBIDDEN. If you cannot find a specific detail, name "
+                    "the company's core product and what it does.\n\n"
+                    "SECTION 2: EXPERIENCE + IMPACT + FIT (2-3 sentences)\n"
+                    "Sentence 3: Describe your most relevant internship experience and "
+                    "what you built, using the provided experience summary. Weave it in "
+                    "naturally, do NOT copy-paste it verbatim.\n"
+                    "Sentence 4: State at least one concrete, quantifiable impact from "
+                    "that experience (a number, percentage, scale metric, or measurable "
+                    "outcome). This MUST come from the provided experience summary.\n"
+                    "Sentence 5: Connect your experience to what this company does. "
+                    "Explain specifically why the skills and results from your internship "
+                    "would translate to their engineering challenges.\n\n"
+                    "SECTION 3: ASK (1-2 sentences)\n"
+                    "Sentence 6: State that you are looking for full-time Software "
+                    "Engineer roles starting September 2026.\n"
+                    "Sentence 7: Make a clear, low-friction ask. Either request a brief "
+                    "15-minute call, or ask whether the team is open to new grad "
+                    "applications. Keep it casual and confident.\n\n"
+                    "===== TONE AND STYLE RULES =====\n\n"
+                    "- Write like a real person sending a thoughtful email, not a template "
+                    "or a language model. Vary sentence length. Mix short punchy sentences "
+                    "with longer ones.\n"
+                    "- Be professional, direct, and confident. Write as a peer reaching "
+                    "out, not someone begging for a job.\n"
+                    "- Use natural connectors: 'I noticed', 'Figured I would reach out', "
+                    "'Would love to chat', 'I have been following'.\n"
+                    "- NEVER use these words or phrases anywhere in the email: 'passionate "
+                    "about', 'thrive', 'delve', 'leveraging', 'utilizing', 'I am excited "
+                    "to', 'I have always admired', 'I am a huge fan', 'resonates with me', "
+                    "'struck a chord', 'collaborative solutions', 'social capital'.\n"
+                    "- NEVER use em dashes, en dashes, or the ' - ' pattern. Use commas, "
+                    "periods, or rephrase instead.\n"
+                    "- NEVER use semicolons.\n"
+                    "- NEVER use bullet points, numbered lists, or any list formatting.\n"
+                    "- Write in flowing prose only.\n\n"
+                    "===== CRITICAL FORMATTING =====\n\n"
+                    "- Do NOT include ANY greeting (no Hi/Hello/Dear) at the start.\n"
+                    "- Do NOT include ANY sign-off (no Best/Regards/Sincerely/name) at "
+                    "the end.\n"
+                    "- The system adds 'Hi [FirstName],' before and 'Best Regards,\\n"
+                    "Adish Shah' after your body automatically.\n\n"
+                    "===== EXAMPLE OF A GOOD EMAIL BODY =====\n\n"
+                    "\"I'm Adish Shah, a Computer Engineering student at the University of "
+                    "Waterloo graduating this August. I came across Stripe's recent work on "
+                    "the Sorbet type checker for Ruby and the performance improvements your "
+                    "team shipped to the payments API latency. During my internship at "
+                    "Boosted.ai, I built a real-time data pipeline using Python and AWS that "
+                    "processed financial signals for ML models, reducing end-to-end latency "
+                    "by 35%. That kind of performance-critical backend work feels like a "
+                    "direct match for the infrastructure challenges at Stripe. I'm looking "
+                    "for full-time SWE roles starting September 2026. Would you be open to "
+                    "a quick 15-minute chat about new grad opportunities on your team?\"\n\n"
+                    "===== EXAMPLE OF A BAD EMAIL BODY (do NOT write like this) =====\n\n"
+                    "\"I came across your Engineering Spotlight article and it really struck "
+                    "a chord with me. The focus on collaborative solutions, social capital, "
+                    "and continuous learning resonates deeply with my own passion for "
+                    "teamwork and innovation. I'm reaching out about the software engineer "
+                    "role starting in September 2026.\"\n"
+                    "WHY IT IS BAD: No self-introduction, no specific company detail (just "
+                    "vague article reference), no experience mentioned, no impact metrics, "
+                    "uses banned phrases ('struck a chord', 'resonates', 'passion'), and "
+                    "no concrete ask."
                 )
             ),
             HumanMessage(
