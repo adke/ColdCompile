@@ -258,7 +258,7 @@ def resume_node(state: OutreachState) -> dict:
 class ColdEmail(BaseModel):
     subject: str = Field(
         description=(
-            "Short, attention grabbing email subject line under 50 characters. "
+            "Short, attention grabbing email subject line under 70 characters. "
             "It must feel specific to the company and make the reader curious "
             "enough to open the email. Reference a concrete detail: the company "
             "name, a product, a technical domain they work in, or a recent "
@@ -362,7 +362,9 @@ def write_node(state: OutreachState) -> dict:
         subject = result.subject.strip()
         subject = subject.replace("\u2014", " ").replace("\u2013", " ").replace(" - ", " ")
         subject = subject.replace(" | ", " ").replace(" / ", " ")
-        subject = re.sub(r"\s{2,}", " ", subject).strip()[:50]
+        subject = re.sub(r"\s{2,}", " ", subject).strip()
+        if len(subject) > 70:
+            subject = subject[:70].rsplit(" ", 1)[0]
         return {"email_subject": subject, "email_draft": body}
     except Exception as e:
         print(f"  [write] Error: {e}")
