@@ -177,10 +177,14 @@ def discover_contact_node(state: OutreachState) -> dict:
     logger.info("[discover_contact] Finding contact for %s", state["company_name"])
     contacted = list(state.get("contacted_emails") or [])
 
+    dept = (state.get("hunter_department") or "").strip() or None
+    titles = (state.get("hunter_job_titles") or "").strip() or None
     contact, status = discover_contact(
         company=state["company_name"],
         target_role=state["target_role"],
         contacted_emails=contacted,
+        hunter_department=dept,
+        hunter_job_titles=titles,
     )
 
     if contact:

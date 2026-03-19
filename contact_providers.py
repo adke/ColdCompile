@@ -20,6 +20,35 @@ hunter_limiter = RateLimiter("hunter_domain_search", 25)
 tavily_limiter = RateLimiter("tavily_search", 1000)
 
 
+def _hunter_cache_key(
+    company: str, department: str | None, job_titles: str | None
+) -> str:
+    """Distinct cache entries per Domain Search filter set."""
+    c = company.strip().lower()
+    parts = [c]
+    if department and department.strip():
+        parts.append(f"dept:{department.strip().lower()}")
+    if job_titles and job_titles.strip():
+        parts.append(f"titles:{job_titles.strip().lower()}")
+    return "|".join(parts)
+
+
+def _hunter_domain_search_params(
+    company: str, offset: int, department: str | None, job_titles: str | None
+) -> dict:
+    params: dict = {
+        "company": company,
+        "api_key": os.environ["HUNTER_API_KEY"],
+        "limit": 10,
+        "offset": offset,
+    }
+    if department and department.strip():
+        params["department"] = department.strip()
+    if job_titles and job_titles.strip():
+        params["job_titles"] = job_titles.strip()
+    return params
+
+
 def _get_llm():
     return ChatOpenAI(
         model="mistral:latest",
@@ -34,9 +63,16 @@ def _get_llm():
 # ---------------------------------------------------------------------------
 class HunterProvider:
     @staticmethod
-    def find_contact(company: str, exclude: set[str]) -> dict | None:
+    def find_contact(
+        company: str,
+        exclude: set[str],
+        *,
+        department: str | None = None,
+        job_titles: str | None = None,
+    ) -> dict | None:
         """Return a single Contact dict or None."""
-        cached = read_cache("hunter", company, ttl_hours=HUNTER_TTL)
+        cache_key = _hunter_cache_key(company, department, job_titles)
+        cached = read_cache("hunter", cache_key, ttl_hours=HUNTER_TTL)
         if cached:
             contact = _pick_from_hunter_cache(cached, exclude)
             if contact:
@@ -54,16 +90,17 @@ class HunterProvider:
         offset = len(cached.get("emails", [])) if cached else 0
 
         try:
-            logger.info("[hunter] API call -> domain-search for '%s' (offset=%d)", company, offset)
+            logger.info(
+                "[hunter] API call -> domain-search for '%s' (offset=%d, dept=%s, job_titles=%s)",
+                company,
+                offset,
+                department or "-",
+                (job_titles[:80] + "…") if job_titles and len(job_titles) > 80 else (job_titles or "-"),
+            )
             run_stats["hunter_api_calls"] += 1
             resp = http_requests.get(
                 "https://api.hunter.io/v2/domain-search",
-                params={
-                    "company": company,
-                    "api_key": os.environ["HUNTER_API_KEY"],
-                    "limit": 10,
-                    "offset": offset,
-                },
+                params=_hunter_domain_search_params(company, offset, department, job_titles),
                 timeout=15,
             )
             resp.raise_for_status()
@@ -83,7 +120,7 @@ class HunterProvider:
                 "emails": merged_emails,
                 "exhausted": len(new_emails) < 10,
             }
-            write_cache("hunter", company, cache_entry)
+            write_cache("hunter", cache_key, cache_entry)
 
             return _pick_from_hunter_cache(cache_entry, exclude)
 
@@ -92,9 +129,15 @@ class HunterProvider:
             return None
 
     @staticmethod
-    def get_cached_pattern(company: str) -> tuple[str, str] | None:
+    def get_cached_pattern(
+        company: str,
+        *,
+        department: str | None = None,
+        job_titles: str | None = None,
+    ) -> tuple[str, str] | None:
         """Return (domain, pattern) from cache if available."""
-        cached = read_cache("hunter", company, ttl_hours=HUNTER_TTL)
+        cache_key = _hunter_cache_key(company, department, job_titles)
+        cached = read_cache("hunter", cache_key, ttl_hours=HUNTER_TTL)
         if cached and cached.get("domain") and cached.get("pattern"):
             return cached["domain"], cached["pattern"]
         return None
@@ -255,7 +298,12 @@ def _apply_pattern(full_name: str, domain: str, pattern: str) -> str | None:
 # Fallback chain — main entry point
 # ---------------------------------------------------------------------------
 def discover_contact(
-    company: str, target_role: str, contacted_emails: list[str]
+    company: str,
+    target_role: str,
+    contacted_emails: list[str],
+    *,
+    hunter_department: str | None = None,
+    hunter_job_titles: str | None = None,
 ) -> tuple[dict | None, str]:
     """Run the provider fallback chain.
 
@@ -265,13 +313,22 @@ def discover_contact(
     logger.info("[discover] Starting contact discovery for %s (excluding %d emails)", company, len(exclude))
 
     # 1. Hunter (cache-first)
-    contact = HunterProvider.find_contact(company, exclude)
+    contact = HunterProvider.find_contact(
+        company,
+        exclude,
+        department=hunter_department,
+        job_titles=hunter_job_titles,
+    )
     if contact:
         logger.info("[discover] Found via Hunter: %s <%s>", contact["name"], contact["email"])
         return contact, "pending"
 
     # 2. Check for Hunter-confirmed pattern (needed for providers 2 & 3)
-    pattern_info = HunterProvider.get_cached_pattern(company)
+    pattern_info = HunterProvider.get_cached_pattern(
+        company,
+        department=hunter_department,
+        job_titles=hunter_job_titles,
+    )
     if not pattern_info:
         logger.info("[discover] No Hunter pattern for %s, cannot generate emails", company)
         return None, "no_lead_found"

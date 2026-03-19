@@ -1,4 +1,4 @@
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 
 class Contact(TypedDict):
@@ -11,6 +11,8 @@ class Contact(TypedDict):
 class OutreachState(TypedDict):
     company_name: str
     target_role: str
+    hunter_department: NotRequired[str]
+    hunter_job_titles: NotRequired[str]
     company_context: str
     company_industry: str
     company_domain: str

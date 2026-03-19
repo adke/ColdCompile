@@ -133,6 +133,8 @@ if __name__ == "__main__":
     for i, row in enumerate(tqdm(rows, desc="Companies", unit="company", position=0, leave=True)):
         company = row["company_name"]
         role = row.get("target_role", "Engineering Manager")
+        hunter_department = (row.get("hunter_department") or "").strip()
+        hunter_job_titles = (row.get("hunter_job_titles") or "").strip()
 
         # Get previously contacted emails for this company
         prev_emails = [c["email"] for c in contacted.get(company, [])]
@@ -140,6 +142,8 @@ if __name__ == "__main__":
         initial_state: OutreachState = {
             "company_name": company,
             "target_role": role,
+            "hunter_department": hunter_department,
+            "hunter_job_titles": hunter_job_titles,
             "company_context": "",
             "company_industry": "",
             "company_domain": "",
