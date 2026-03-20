@@ -19,33 +19,59 @@ TAVILY_TTL = 168  # 7 days
 hunter_limiter = RateLimiter("hunter_domain_search", 25)
 tavily_limiter = RateLimiter("tavily_search", 1000)
 
+# Hunter API department values (from docs)
+# executive, it, finance, management, sales, legal, support, hr,
+# marketing, communication, education, design, health, operations
 
-def _hunter_cache_key(
-    company: str, department: str | None, job_titles: str | None
-) -> str:
-    """Distinct cache entries per Domain Search filter set."""
-    c = company.strip().lower()
-    parts = [c]
-    if department and department.strip():
-        parts.append(f"dept:{department.strip().lower()}")
-    if job_titles and job_titles.strip():
-        parts.append(f"titles:{job_titles.strip().lower()}")
-    return "|".join(parts)
+ROLE_TO_DEPARTMENT: dict[str, str] = {
+    "recruiter": "hr",
+    "talent": "hr",
+    "campus": "hr",
+    "university": "hr",
+    "manager": "management",
+    "engineering": "management",
+    "director": "management",
+}
+
+RECRUITER_KEYWORDS = {
+    "recruiter", "recruiting", "talent", "campus", "university",
+    "people", "early career", "human resources", "hr ", "staffing",
+}
+MANAGER_KEYWORDS = {
+    "manager", "director", "head of", "vp", "vice president",
+    "lead", "principal", "engineering manager", "staff",
+}
+
+
+def _department_for_role(target_role: str) -> str | None:
+    """Map a target_role string to a Hunter API department value."""
+    target_lower = target_role.lower()
+    for keyword, department in ROLE_TO_DEPARTMENT.items():
+        if keyword in target_lower:
+            return department
+    return None
+
+
+def _hunter_cache_key(company: str, department: str | None = None) -> str:
+    key = company.strip().lower()
+    if department:
+        key += f"|dept:{department}"
+    return key
 
 
 def _hunter_domain_search_params(
-    company: str, offset: int, department: str | None, job_titles: str | None
+    domain: str, offset: int, department: str | None = None
 ) -> dict:
     params: dict = {
-        "company": company,
+        "domain": domain,
         "api_key": os.environ["HUNTER_API_KEY"],
         "limit": 10,
         "offset": offset,
+        "type": "personal",
+        "required_field": "full_name",
     }
-    if department and department.strip():
-        params["department"] = department.strip()
-    if job_titles and job_titles.strip():
-        params["job_titles"] = job_titles.strip()
+    if department:
+        params["department"] = department
     return params
 
 
@@ -58,8 +84,37 @@ def _get_llm():
     )
 
 
+def _role_score(entry: dict, target_role: str) -> int:
+    """Score how well a Hunter email entry matches the target role."""
+    position = (entry.get("position") or "").lower()
+    department = (entry.get("department") or "").lower()
+    target_lower = target_role.lower()
+
+    is_recruiter_target = any(
+        kw in target_lower
+        for kw in ("recruiter", "talent", "campus", "university", "hr")
+    )
+    is_manager_target = any(
+        kw in target_lower
+        for kw in ("manager", "engineering", "management", "director")
+    )
+
+    score = 0
+    if is_recruiter_target:
+        if department == "hr":
+            score += 10
+        if any(kw in position for kw in RECRUITER_KEYWORDS):
+            score += 20
+    elif is_manager_target:
+        if department in ("management", "executive"):
+            score += 10
+        if any(kw in position for kw in MANAGER_KEYWORDS):
+            score += 20
+    return score
+
+
 # ---------------------------------------------------------------------------
-# Provider 1: Hunter (cache-first, 25 API calls/month)
+# Provider 1: Hunter  (filtered first, unfiltered fallback)
 # ---------------------------------------------------------------------------
 class HunterProvider:
     @staticmethod
@@ -67,40 +122,46 @@ class HunterProvider:
         company: str,
         exclude: set[str],
         *,
+        domain: str,
+        target_role: str = "",
         department: str | None = None,
-        job_titles: str | None = None,
     ) -> dict | None:
-        """Return a single Contact dict or None."""
-        cache_key = _hunter_cache_key(company, department, job_titles)
+        """Query Hunter by domain. Uses department filter when provided.
+
+        Returns a single Contact dict or None.
+        """
+        cache_key = _hunter_cache_key(company, department)
         cached = read_cache("hunter", cache_key, ttl_hours=HUNTER_TTL)
         if cached:
-            contact = _pick_from_hunter_cache(cached, exclude)
+            contact = _pick_best_contact(cached, exclude, target_role)
             if contact:
                 logger.info("[hunter] Using cached contact for %s -> %s", company, contact["email"])
                 return contact
             if cached.get("exhausted"):
-                logger.debug("[hunter] Cache exhausted for %s, no new contacts", company)
+                logger.debug("[hunter] Cache exhausted for %s (dept=%s), no new contacts",
+                             company, department or "all")
                 return None
 
         if not hunter_limiter.can_call():
-            logger.warning("[hunter] Rate limit reached (%d/%d used), skipping API call for %s",
-                           hunter_limiter.limit - hunter_limiter.remaining(), hunter_limiter.limit, company)
+            logger.warning(
+                "[hunter] Rate limit reached (%d/%d used), skipping API call for %s",
+                hunter_limiter.limit - hunter_limiter.remaining(),
+                hunter_limiter.limit,
+                company,
+            )
             return None
 
         offset = len(cached.get("emails", [])) if cached else 0
 
         try:
             logger.info(
-                "[hunter] API call -> domain-search for '%s' (offset=%d, dept=%s, job_titles=%s)",
-                company,
-                offset,
-                department or "-",
-                (job_titles[:80] + "…") if job_titles and len(job_titles) > 80 else (job_titles or "-"),
+                "[hunter] API call -> domain-search for '%s' (domain=%s, dept=%s, offset=%d)",
+                company, domain, department or "all", offset,
             )
             run_stats["hunter_api_calls"] += 1
             resp = http_requests.get(
                 "https://api.hunter.io/v2/domain-search",
-                params=_hunter_domain_search_params(company, offset, department, job_titles),
+                params=_hunter_domain_search_params(domain, offset, department),
                 timeout=15,
             )
             resp.raise_for_status()
@@ -108,8 +169,16 @@ class HunterProvider:
 
             data = resp.json().get("data", {})
             new_emails = data.get("emails", [])
-            logger.info("[hunter] Got %d emails for %s (domain: %s)",
-                        len(new_emails), company, data.get("domain", "?"))
+            logger.info(
+                "[hunter] Got %d emails for %s (domain: %s, pattern: %s)",
+                len(new_emails), company,
+                data.get("domain", "?"), data.get("pattern", "?"),
+            )
+
+            if not new_emails:
+                logger.info("[hunter] No emails found for %s (dept=%s), skipping cache",
+                            company, department or "all")
+                return None
 
             existing_emails = cached.get("emails", []) if cached else []
             merged_emails = existing_emails + new_emails
@@ -122,7 +191,7 @@ class HunterProvider:
             }
             write_cache("hunter", cache_key, cache_entry)
 
-            return _pick_from_hunter_cache(cache_entry, exclude)
+            return _pick_best_contact(cache_entry, exclude, target_role)
 
         except Exception as e:
             logger.error("[hunter] API error for %s: %s", company, e)
@@ -130,33 +199,49 @@ class HunterProvider:
 
     @staticmethod
     def get_cached_pattern(
-        company: str,
-        *,
-        department: str | None = None,
-        job_titles: str | None = None,
+        company: str, department: str | None = None
     ) -> tuple[str, str] | None:
-        """Return (domain, pattern) from cache if available."""
-        cache_key = _hunter_cache_key(company, department, job_titles)
+        """Return (domain, pattern) from cache if available.
+
+        Checks the filtered cache first, then falls back to the broad cache.
+        """
+        cache_key = _hunter_cache_key(company, department)
         cached = read_cache("hunter", cache_key, ttl_hours=HUNTER_TTL)
         if cached and cached.get("domain") and cached.get("pattern"):
             return cached["domain"], cached["pattern"]
+        if department:
+            broad_key = _hunter_cache_key(company)
+            broad_cached = read_cache("hunter", broad_key, ttl_hours=HUNTER_TTL)
+            if broad_cached and broad_cached.get("domain") and broad_cached.get("pattern"):
+                return broad_cached["domain"], broad_cached["pattern"]
         return None
 
 
-def _pick_from_hunter_cache(cached: dict, exclude: set[str]) -> dict | None:
+def _pick_best_contact(
+    cached: dict, exclude: set[str], target_role: str
+) -> dict | None:
+    """Pick the best role-matched contact from cached Hunter results."""
+    candidates = []
     for entry in cached.get("emails", []):
         email = entry.get("value", "")
         if email and email not in exclude:
-            first = entry.get("first_name", "")
-            last = entry.get("last_name", "")
-            position = entry.get("position", "") or entry.get("department", "")
-            return {
-                "name": f"{first} {last}".strip(),
-                "email": email,
-                "position": position,
-                "source": "hunter",
-            }
-    return None
+            candidates.append(entry)
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda e: _role_score(e, target_role), reverse=True)
+
+    best = candidates[0]
+    first = best.get("first_name", "")
+    last = best.get("last_name", "")
+    position = best.get("position", "") or best.get("department", "")
+    return {
+        "name": f"{first} {last}".strip(),
+        "email": best["value"],
+        "position": position,
+        "source": "hunter",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -302,41 +387,54 @@ def discover_contact(
     target_role: str,
     contacted_emails: list[str],
     *,
-    hunter_department: str | None = None,
-    hunter_job_titles: str | None = None,
+    company_domain: str,
 ) -> tuple[dict | None, str]:
     """Run the provider fallback chain.
+
+    Strategy:
+      1. Hunter filtered by department (hr or management based on target_role)
+      2. Hunter unfiltered (broad fallback)
+      3. Tavily people search + Hunter email pattern
 
     Returns (contact_dict, status) where status is 'pending' or 'no_lead_found'.
     """
     exclude = set(contacted_emails)
-    logger.info("[discover] Starting contact discovery for %s (excluding %d emails)", company, len(exclude))
+    department = _department_for_role(target_role)
+    logger.info(
+        "[discover] Starting contact discovery for %s (dept=%s, excluding %d emails)",
+        company, department or "?", len(exclude),
+    )
 
-    # 1. Hunter (cache-first)
+    # 1. Hunter filtered query (e.g. department=hr or department=management)
+    if department:
+        contact = HunterProvider.find_contact(
+            company, exclude,
+            domain=company_domain, target_role=target_role, department=department,
+        )
+        if contact:
+            logger.info("[discover] Found via Hunter (dept=%s): %s <%s>",
+                        department, contact["name"], contact["email"])
+            return contact, "pending"
+
+    # 2. Hunter broad fallback (no department filter)
     contact = HunterProvider.find_contact(
-        company,
-        exclude,
-        department=hunter_department,
-        job_titles=hunter_job_titles,
+        company, exclude,
+        domain=company_domain, target_role=target_role,
     )
     if contact:
-        logger.info("[discover] Found via Hunter: %s <%s>", contact["name"], contact["email"])
+        logger.info("[discover] Found via Hunter (broad): %s <%s>", contact["name"], contact["email"])
         return contact, "pending"
 
-    # 2. Check for Hunter-confirmed pattern (needed for providers 2 & 3)
-    pattern_info = HunterProvider.get_cached_pattern(
-        company,
-        department=hunter_department,
-        job_titles=hunter_job_titles,
-    )
+    # 3. Check for a cached pattern (from either filtered or broad query)
+    pattern_info = HunterProvider.get_cached_pattern(company, department)
     if not pattern_info:
-        logger.info("[discover] No Hunter pattern for %s, cannot generate emails", company)
+        logger.info("[discover] No Hunter data for %s, skipping", company)
         return None, "no_lead_found"
 
     domain, pattern = pattern_info
     logger.debug("[discover] Using Hunter pattern: %s@%s", pattern, domain)
 
-    # 3. Tavily people search + confirmed pattern
+    # 4. Tavily people search + confirmed pattern
     contact = TavilyPeopleProvider.find_contact(
         company, target_role, domain, pattern, exclude
     )

@@ -30,6 +30,13 @@ SKIP_DOMAINS = {
     "github.com", "twitter.com", "x.com", "facebook.com", "youtube.com",
     "reddit.com", "medium.com", "bbc.com", "cnn.com", "nytimes.com",
     "google.com", "yelp.com", "amazon.com", "apple.com",
+    "teamblind.com", "blind.com", "levels.fyi", "levelsfyi.com",
+    "substack.com", "pragmaticengineer.com", "thenewstack.io",
+    "refactoring.fm", "bytebytego.com", "himalayas.app",
+    "ziprecruiter.com", "jobsbyculture.com", "builtin.com",
+    "wellfound.com", "angel.co", "lever.co", "greenhouse.io",
+    "careers.google.com", "news.ycombinator.com", "ycombinator.com",
+    "techradar.com", "wired.com", "theverge.com", "arstechnica.com",
 }
 
 
@@ -76,23 +83,45 @@ def _get_gmail_service():
     return build("gmail", "v1", credentials=creds)
 
 
+def _parse_host(url: str) -> str:
+    """Extract clean hostname from a URL, or empty string on failure."""
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        if host.startswith("www."):
+            host = host[4:]
+        return host if "." in host else ""
+    except Exception:
+        return ""
+
+
 def _extract_domain(urls: list[str], company_name: str = "") -> str:
-    """Extract the most likely company domain from search result URLs."""
-    company_lower = company_name.lower().replace(" ", "")
+    """Extract the most likely company domain from search result URLs.
+
+    Prefers domains whose name contains the company name (e.g. notion.so for
+    Notion), then falls back to the first non-skipped domain.
+    """
+    company_lower = company_name.lower().replace(" ", "").replace("-", "")
+
+    # First pass: prefer domains that contain the company name
     for url in urls:
-        try:
-            parsed = urlparse(url)
-            host = parsed.hostname or ""
-            if host.startswith("www."):
-                host = host[4:]
-            # Skip known non-company domains, unless the company name is in the domain
-            if any(host.endswith(skip) for skip in SKIP_DOMAINS):
-                if not company_lower or company_lower not in host.replace(".", ""):
-                    continue
-            if "." in host:
-                return host
-        except Exception:
+        host = _parse_host(url)
+        if not host:
             continue
+        host_core = host.lower().replace(".", "").replace("-", "")
+        if company_lower and company_lower in host_core:
+            return host
+
+    # Second pass: first non-skip domain (still allow if company name is in it)
+    for url in urls:
+        host = _parse_host(url)
+        if not host:
+            continue
+        host_core = host.lower().replace(".", "").replace("-", "")
+        is_skip = any(host.endswith(skip) for skip in SKIP_DOMAINS)
+        if is_skip and not (company_lower and company_lower in host_core):
+            continue
+        return host
     return ""
 
 
@@ -116,7 +145,7 @@ def research_node(state: OutreachState) -> dict:
         run_stats["tavily_api_calls"] += 1
         client = TavilyClient(api_key=os.environ["TAVILY_API_KEY"])
         response = client.search(
-            query=f"{company} engineering tech stack culture",
+            query=f"{company} engineering tech stack culture", # this needs to improve
             search_depth="basic",
             max_results=5,
         )
@@ -125,7 +154,9 @@ def research_node(state: OutreachState) -> dict:
         context = "\n\n".join(snippets)[:3000]
 
         urls = [r.get("url", "") for r in results]
-        domain = _extract_domain(urls, company)
+        extracted_domain = _extract_domain(urls, company)
+        # Preserve explicit domain from targets.csv if already set
+        domain = state.get("company_domain") or extracted_domain
         logger.info("[research] Got %d results for %s (domain: %s)", len(results), company, domain or "none")
 
         write_cache("tavily", cache_key, {"context": context, "domain": domain})
@@ -177,14 +208,16 @@ def discover_contact_node(state: OutreachState) -> dict:
     logger.info("[discover_contact] Finding contact for %s", state["company_name"])
     contacted = list(state.get("contacted_emails") or [])
 
-    dept = (state.get("hunter_department") or "").strip() or None
-    titles = (state.get("hunter_job_titles") or "").strip() or None
+    domain = (state.get("company_domain") or "").strip()
+    if not domain:
+        logger.warning("[discover_contact] No domain for %s, skipping", state["company_name"])
+        return {"status": "no_lead_found"}
+
     contact, status = discover_contact(
         company=state["company_name"],
         target_role=state["target_role"],
         contacted_emails=contacted,
-        hunter_department=dept,
-        hunter_job_titles=titles,
+        company_domain=domain,
     )
 
     if contact:

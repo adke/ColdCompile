@@ -1,18 +1,16 @@
-from typing_extensions import NotRequired, TypedDict
+from typing_extensions import TypedDict
 
 
 class Contact(TypedDict):
     name: str
     email: str
     position: str       # e.g. "Engineering Manager"
-    source: str         # "hunter" | "tavily" | "pattern_guess"
+    source: str         # "hunter" | "tavily"
 
 
 class OutreachState(TypedDict):
     company_name: str
     target_role: str
-    hunter_department: NotRequired[str]
-    hunter_job_titles: NotRequired[str]
     company_context: str
     company_industry: str
     company_domain: str
