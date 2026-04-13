@@ -9,8 +9,8 @@ from datetime import date
 from dotenv import load_dotenv
 from pypdf import PdfReader
 from tqdm import tqdm
-from langgraph.graph import StateGraph, START, END
-from langgraph.types import RetryPolicy
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import RetryPolicy
 
 from state import OutreachState
 from cache import run_stats
@@ -44,9 +44,9 @@ api_retry = RetryPolicy(
 
 builder = StateGraph(OutreachState)
 
-builder.add_node("research", research_node, retry=api_retry)
+builder.add_node("research", research_node, retry_policy=api_retry)
 builder.add_node("classify", classify_node)
-builder.add_node("discover_contacts", discover_contact_node, retry=api_retry)
+builder.add_node("discover_contacts", discover_contact_node, retry_policy=api_retry)
 builder.add_node("verify", verify_node)
 builder.add_node("resume", resume_node)
 builder.add_node("write", write_node)
@@ -106,7 +106,9 @@ def save_contacted(contacted: dict) -> None:
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
     # Load resume PDF once
-    resume_path = os.environ.get("RESUME_PATH", "resume.pdf")
+    resume_path = os.environ.get(
+        "RESUME_PATH", "2026 SWE Resume 2.0 D1 - Adish.pdf"
+    )
     if not os.path.exists(resume_path):
         print(f"Error: Resume not found at '{resume_path}'. Set RESUME_PATH in .env.")
         sys.exit(1)

@@ -12,7 +12,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from state import OutreachState
 from contact_providers import discover_contact
@@ -40,22 +40,48 @@ SKIP_DOMAINS = {
 }
 
 
+def _stringify_ai_content(content: str | list[str | dict]) -> str:
+    """Normalize AIMessage.content to str (Chat models may return str or block lists)."""
+    if isinstance(content, str):
+        return content
+    parts: list[str] = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict):
+            t = block.get("text")
+            parts.append(t if isinstance(t, str) else "")
+        else:
+            parts.append("")
+    return "".join(parts)
+
+
 def _get_llm(temperature: float = 0.0) -> ChatOpenAI:
-    """Return an LLM instance backed by local Ollama."""
+    """Return an LLM instance backed by local Ollama (Gemma 4)."""
     return ChatOpenAI(
-        model="mistral:latest",
+        model="gemma4:31b",
         base_url="http://localhost:11434/v1",
-        api_key="ollama",
+        api_key=SecretStr("ollama"),
         temperature=temperature,
     )
 
 
 def _get_writing_llm(temperature: float = 0.0) -> ChatOpenAI:
-    """Return a more capable LLM for resume selection and email writing."""
+    """Return a capable LLM for resume / experience selection (local Ollama, Gemma 4)."""
     return ChatOpenAI(
-        model="qwen2.5:14b",
+        model="gemma4:31b",
         base_url="http://localhost:11434/v1",
-        api_key="ollama",
+        api_key=SecretStr("ollama"),
+        temperature=temperature,
+    )
+
+
+def _get_email_llm(temperature: float = 0.0) -> ChatOpenAI:
+    """LLM for drafting cold email subject and body (local Ollama)."""
+    return ChatOpenAI(
+        model="gemma4:31b",
+        base_url="http://localhost:11434/v1",
+        api_key=SecretStr("ollama"),
         temperature=temperature,
     )
 
@@ -64,6 +90,10 @@ def _get_writing_llm(temperature: float = 0.0) -> ChatOpenAI:
 # Gmail OAuth helper
 # ---------------------------------------------------------------------------
 _GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.compose"]
+
+# Appended to every Gmail draft signature (plain text; clients linkify URLs).
+_CANDIDATE_WEBSITE = "https://www.adishs.com/"
+_CANDIDATE_LINKEDIN = "https://www.linkedin.com/in/adish-shah/"
 
 
 def _get_gmail_service():
@@ -191,7 +221,8 @@ def classify_node(state: OutreachState) -> dict:
             HumanMessage(content=state["company_context"] or "No context available."),
         ]
         response = llm.invoke(messages)
-        lines = response.content.strip().split("\n", 1)
+        text = _stringify_ai_content(response.content).strip()
+        lines = text.split("\n", 1)
         industry = lines[0].strip()
         tech_focus = lines[1].strip() if len(lines) > 1 else ""
         logger.info("[classify] %s -> %s", state["company_name"], industry)
@@ -310,8 +341,9 @@ def resume_node(state: OutreachState) -> dict:
             ),
         ]
         response = llm.invoke(messages)
-        logger.info("[resume] Selected experience for %s (%d chars)", state["company_name"], len(response.content))
-        return {"selected_internship": response.content}
+        summary = _stringify_ai_content(response.content)
+        logger.info("[resume] Selected experience for %s (%d chars)", state["company_name"], len(summary))
+        return {"selected_internship": summary}
     except Exception as e:
         logger.error("[resume] Error for %s: %s", state["company_name"], e)
         return {"selected_internship": ""}
@@ -358,7 +390,7 @@ def write_node(state: OutreachState) -> dict:
         lead_name = lead.get("name", "")
         lead_position = lead.get("position", "")
 
-        llm = _get_writing_llm(temperature=0.7)
+        llm = _get_email_llm(temperature=0.7)
         structured_llm = llm.with_structured_output(ColdEmail)
 
         recipient_desc = f"{lead_name}"
@@ -456,9 +488,10 @@ def write_node(state: OutreachState) -> dict:
                 )
             ),
         ]
-        result = structured_llm.invoke(messages)
+        raw = structured_llm.invoke(messages)
+        email = raw if isinstance(raw, ColdEmail) else ColdEmail.model_validate(raw)
 
-        body = result.body.strip()
+        body = email.body.strip()
         # Safety strip greeting/sign-off in case LLM ignores schema description
         body = re.sub(
             r"^(Hi|Hello|Dear|Hey)\s+[^,\n]*[,]?\s*\n*",
@@ -472,7 +505,7 @@ def write_node(state: OutreachState) -> dict:
         # Strip any dashes the LLM slipped in
         body = body.replace("\u2014", ", ").replace("\u2013", ", ").replace(" - ", ", ")
 
-        subject = result.subject.strip()
+        subject = email.subject.strip()
         subject = subject.replace("\u2014", " ").replace("\u2013", " ").replace(" - ", " ")
         subject = subject.replace(" | ", " ").replace(" / ", " ")
         subject = re.sub(r"\s{2,}", " ", subject).strip()
@@ -503,7 +536,13 @@ def gmail_node(state: OutreachState) -> dict:
         )
 
         first_name = lead_name.split()[0] if lead_name else "there"
-        body = f"Hi {first_name},\n\n{state['email_draft']}\n\nBest Regards,\nAdish Shah"
+        signature = (
+            "Best Regards,\n"
+            "Adish Shah\n"
+            f"Website: {_CANDIDATE_WEBSITE}\n"
+            f"LinkedIn: {_CANDIDATE_LINKEDIN}"
+        )
+        body = f"Hi {first_name},\n\n{state['email_draft']}\n\n{signature}"
         msg.set_content(body)
 
         encoded = base64.urlsafe_b64encode(msg.as_bytes()).decode()
