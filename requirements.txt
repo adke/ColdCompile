@@ -1,4 +1,4 @@
-langgraph
+langgraph>=0.2.45
 langchain-openai
 tqdm
 langchain-core
