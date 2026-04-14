@@ -13,6 +13,9 @@ from email_verifier import verify_email_smtp
 
 logger = logging.getLogger(__name__)
 
+# Match nodes.LOCAL_OLLAMA_MODEL — small local model from `ollama list`.
+LOCAL_OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "gemma3:latest")
+
 HUNTER_TTL = 168  # 7 days
 TAVILY_TTL = 168  # 7 days
 
@@ -77,7 +80,7 @@ def _hunter_domain_search_params(
 
 def _get_llm():
     return ChatOpenAI(
-        model="mistral:latest",
+        model=LOCAL_OLLAMA_MODEL,
         base_url="http://localhost:11434/v1",
         api_key="ollama",
         temperature=0.0,

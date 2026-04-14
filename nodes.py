@@ -21,6 +21,9 @@ from cache import read_cache, write_cache, run_stats
 
 logger = logging.getLogger(__name__)
 
+# Installed Ollama models (run `ollama list`). Prefer a small model on low-RAM machines.
+LOCAL_OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "gemma3:latest")
+
 RESEARCH_TTL = 168  # 7 days
 
 # Domains to skip when extracting company domain from search results
@@ -57,9 +60,9 @@ def _stringify_ai_content(content: str | list[str | dict]) -> str:
 
 
 def _get_llm(temperature: float = 0.0) -> ChatOpenAI:
-    """Return an LLM instance backed by local Ollama (Gemma 4)."""
+    """Return an LLM instance backed by local Ollama (classify, light tasks)."""
     return ChatOpenAI(
-        model="gemma4:31b",
+        model=LOCAL_OLLAMA_MODEL,
         base_url="http://localhost:11434/v1",
         api_key=SecretStr("ollama"),
         temperature=temperature,
@@ -67,9 +70,9 @@ def _get_llm(temperature: float = 0.0) -> ChatOpenAI:
 
 
 def _get_writing_llm(temperature: float = 0.0) -> ChatOpenAI:
-    """Return a capable LLM for resume / experience selection (local Ollama, Gemma 4)."""
+    """Return an LLM for resume / experience selection (local Ollama)."""
     return ChatOpenAI(
-        model="gemma4:31b",
+        model=LOCAL_OLLAMA_MODEL,
         base_url="http://localhost:11434/v1",
         api_key=SecretStr("ollama"),
         temperature=temperature,
@@ -77,11 +80,17 @@ def _get_writing_llm(temperature: float = 0.0) -> ChatOpenAI:
 
 
 def _get_email_llm(temperature: float = 0.0) -> ChatOpenAI:
-    """LLM for drafting cold email subject and body (local Ollama)."""
+    """Draft cold email via OpenRouter (OPENROUTER_EMAIL_MODEL or google/gemma-4-31b-it). Requires OPENROUTER_API_KEY."""
+    api_key = os.environ.get("OPENROUTER_API_KEY")
+    if not api_key:
+        raise RuntimeError(
+            "OPENROUTER_API_KEY must be set for email generation (load_dotenv in main)."
+        )
+    model = os.environ.get("OPENROUTER_EMAIL_MODEL", "google/gemma-4-31b-it")
     return ChatOpenAI(
-        model="gemma4:31b",
-        base_url="http://localhost:11434/v1",
-        api_key=SecretStr("ollama"),
+        model=model,
+        base_url="https://openrouter.ai/api/v1",
+        api_key=SecretStr(api_key),
         temperature=temperature,
     )
 

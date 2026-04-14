@@ -7,6 +7,9 @@ import time
 from datetime import date
 
 from dotenv import load_dotenv
+
+load_dotenv()
+
 from pypdf import PdfReader
 from tqdm import tqdm
 from langgraph.graph import END, START, StateGraph
@@ -23,8 +26,6 @@ from nodes import (
     write_node,
     gmail_node,
 )
-
-load_dotenv()
 
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
 logging.basicConfig(
@@ -107,7 +108,7 @@ def save_contacted(contacted: dict) -> None:
 if __name__ == "__main__":
     # Load resume PDF once
     resume_path = os.environ.get(
-        "RESUME_PATH", "2026 SWE Resume 2.0 D1 - Adish.pdf"
+        "RESUME_PATH", "2026 SWE Resume 2.0 - D1.pdf"
     )
     if not os.path.exists(resume_path):
         print(f"Error: Resume not found at '{resume_path}'. Set RESUME_PATH in .env.")
