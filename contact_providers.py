@@ -19,7 +19,6 @@ LOCAL_OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "gemma3:latest")
 HUNTER_TTL = 168  # 7 days
 TAVILY_TTL = 168  # 7 days
 
-hunter_limiter = RateLimiter("hunter_domain_search", 25)
 tavily_limiter = RateLimiter("tavily_search", 1000)
 
 # Hunter API department values (from docs)
@@ -145,15 +144,6 @@ class HunterProvider:
                              company, department or "all")
                 return None
 
-        if not hunter_limiter.can_call():
-            logger.warning(
-                "[hunter] Rate limit reached (%d/%d used), skipping API call for %s",
-                hunter_limiter.limit - hunter_limiter.remaining(),
-                hunter_limiter.limit,
-                company,
-            )
-            return None
-
         offset = len(cached.get("emails", [])) if cached else 0
 
         try:
@@ -168,7 +158,6 @@ class HunterProvider:
                 timeout=15,
             )
             resp.raise_for_status()
-            hunter_limiter.record_call()
 
             data = resp.json().get("data", {})
             new_emails = data.get("emails", [])
