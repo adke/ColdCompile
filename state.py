@@ -1,4 +1,4 @@
-from typing_extensions import TypedDict
+from typing_extensions import TypedDict, NotRequired
 
 
 class Contact(TypedDict):
@@ -21,3 +21,8 @@ class OutreachState(TypedDict):
     selected_internship: str
     email_subject: str
     email_draft: str
+    # Optional fields populated by the auto-outreach job scraper.
+    # Absent / empty when running the CSV-based flow via main.py.
+    job_title: NotRequired[str]
+    job_url: NotRequired[str]
+    job_description: NotRequired[str]

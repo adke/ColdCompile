@@ -6,6 +6,7 @@ credentials.json
 # Personal / sensitive data
 targets.csv
 contacted.json
+scraped_jobs.json
 resume.pdf
 
 # Claude project files

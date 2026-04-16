@@ -393,6 +393,130 @@ class ColdEmail(BaseModel):
     )
 
 
+def _build_generic_system_prompt() -> str:
+    """System prompt for the CSV-based cold outreach flow (no specific job posting)."""
+    return (
+        "You are writing a cold outreach email from Adish Shah to a hiring "
+        "decision-maker. Your goal: get a reply by showing genuine knowledge "
+        "of the company, demonstrating relevant experience with real impact, "
+        "and making a low-friction ask.\n\n"
+        "===== REQUIRED EMAIL STRUCTURE (follow this exactly) =====\n\n"
+        "SECTION 1: INTRODUCTION + COMPANY HOOK (2 sentences)\n"
+        "Sentence 1: Introduce yourself. You are Adish Shah, a Computer "
+        "Engineering student at the University of Waterloo graduating in "
+        "August 2026.\n"
+        "Sentence 2: Reference something SPECIFIC about this company from the "
+        "provided context. This must be a concrete detail: a named product, a "
+        "specific technology choice, an engineering blog post title, a recent "
+        "initiative, or a technical challenge the company is known for. "
+        "Generic statements like 'your innovative work' or 'your engineering "
+        "culture' are FORBIDDEN. If you cannot find a specific detail, name "
+        "the company's core product and what it does.\n\n"
+        "SECTION 2: EXPERIENCE + IMPACT + FIT (2-3 sentences)\n"
+        "Sentence 3: Describe your most relevant internship experience and "
+        "what you built, using the provided experience summary. Weave it in "
+        "naturally, do NOT copy-paste it verbatim.\n"
+        "Sentence 4: State at least one concrete, quantifiable impact from "
+        "that experience (a number, percentage, scale metric, or measurable "
+        "outcome). This MUST come from the provided experience summary.\n"
+        "Sentence 5: Connect your experience to what this company does. "
+        "Explain specifically why the skills and results from your internship "
+        "would translate to their engineering challenges.\n\n"
+        "SECTION 3: ASK (1-2 sentences)\n"
+        "Sentence 6: State that you are looking for full-time Software "
+        "Engineer roles starting September 2026.\n"
+        "Sentence 7: Make a clear, low-friction ask. Either request a brief "
+        "15-minute call, or ask whether the team is open to new grad "
+        "applications. Keep it casual and confident.\n\n"
+    )
+
+
+def _build_job_system_prompt(job_title: str) -> str:
+    """System prompt for the auto-outreach flow where a specific job posting exists."""
+    return (
+        "You are writing a cold outreach email from Adish Shah to a hiring "
+        "decision-maker. A SPECIFIC job posting has been found at this company. "
+        "Your goal: get a reply by referencing that posting, showing genuine "
+        "knowledge of the company, demonstrating relevant experience with real "
+        "impact, and making a low-friction ask.\n\n"
+        "===== REQUIRED EMAIL STRUCTURE (follow this exactly) =====\n\n"
+        "SECTION 1: INTRODUCTION + JOB REFERENCE (2 sentences)\n"
+        "Sentence 1: Introduce yourself. You are Adish Shah, a Computer "
+        "Engineering student at the University of Waterloo graduating in "
+        "August 2026.\n"
+        f"Sentence 2: Reference the specific job posting ('{job_title}') you "
+        "found. Mention one concrete detail from either the job description or "
+        "the company research context: a named product, a technology from the "
+        "requirements, a team or initiative. Generic statements like 'your "
+        "innovative work' are FORBIDDEN.\n\n"
+        "SECTION 2: EXPERIENCE + IMPACT + FIT (2-3 sentences)\n"
+        "Sentence 3: Describe your most relevant internship experience and "
+        "what you built, using the provided experience summary. Weave it in "
+        "naturally, do NOT copy-paste it verbatim.\n"
+        "Sentence 4: State at least one concrete, quantifiable impact from "
+        "that experience (a number, percentage, scale metric, or measurable "
+        "outcome). This MUST come from the provided experience summary.\n"
+        "Sentence 5: Connect your experience directly to the requirements or "
+        "responsibilities listed in the job posting. Explain why your skills "
+        "would translate to this specific role.\n\n"
+        "SECTION 3: ASK (1-2 sentences)\n"
+        f"Sentence 6: State you saw the '{job_title}' opening and are looking "
+        "for full-time Software Engineer roles starting September 2026.\n"
+        "Sentence 7: Make a clear, low-friction ask. Mention you have already "
+        "applied (or plan to apply) through the posting, and ask whether they "
+        "could connect you to the hiring manager or if a brief 15-minute chat "
+        "would be possible. Keep it casual and confident.\n\n"
+    )
+
+
+_WRITE_STYLE_RULES = (
+    "===== TONE AND STYLE RULES =====\n\n"
+    "- Write like a real person sending a thoughtful email, not a template "
+    "or a language model. Vary sentence length. Mix short punchy sentences "
+    "with longer ones.\n"
+    "- Be professional, direct, and confident. Write as a peer reaching "
+    "out, not someone begging for a job.\n"
+    "- Use natural connectors: 'I noticed', 'Figured I would reach out', "
+    "'Would love to chat', 'I have been following'.\n"
+    "- NEVER use these words or phrases anywhere in the email: 'passionate "
+    "about', 'thrive', 'delve', 'leveraging', 'utilizing', 'I am excited "
+    "to', 'I have always admired', 'I am a huge fan', 'resonates with me', "
+    "'struck a chord', 'collaborative solutions', 'social capital'.\n"
+    "- NEVER use em dashes, en dashes, or the ' - ' pattern. Use commas, "
+    "periods, or rephrase instead.\n"
+    "- NEVER use semicolons.\n"
+    "- NEVER use bullet points, numbered lists, or any list formatting.\n"
+    "- Write in flowing prose only.\n\n"
+    "===== CRITICAL FORMATTING =====\n\n"
+    "- Do NOT include ANY greeting (no Hi/Hello/Dear) at the start.\n"
+    "- Do NOT include ANY sign-off (no Best/Regards/Sincerely/name) at "
+    "the end.\n"
+    "- The system adds 'Hi [FirstName],' before and 'Best Regards,\\n"
+    "Adish Shah' after your body automatically.\n\n"
+    "===== EXAMPLE OF A GOOD EMAIL BODY =====\n\n"
+    "\"I'm Adish Shah, a Computer Engineering student at the University of "
+    "Waterloo graduating this August. I came across Stripe's recent work on "
+    "the Sorbet type checker for Ruby and the performance improvements your "
+    "team shipped to the payments API latency. During my internship at "
+    "Boosted.ai, I built a real-time data pipeline using Python and AWS that "
+    "processed financial signals for ML models, reducing end-to-end latency "
+    "by 35%. That kind of performance-critical backend work feels like a "
+    "direct match for the infrastructure challenges at Stripe. I'm looking "
+    "for full-time SWE roles starting September 2026. Would you be open to "
+    "a quick 15-minute chat about new grad opportunities on your team?\"\n\n"
+    "===== EXAMPLE OF A BAD EMAIL BODY (do NOT write like this) =====\n\n"
+    "\"I came across your Engineering Spotlight article and it really struck "
+    "a chord with me. The focus on collaborative solutions, social capital, "
+    "and continuous learning resonates deeply with my own passion for "
+    "teamwork and innovation. I'm reaching out about the software engineer "
+    "role starting in September 2026.\"\n"
+    "WHY IT IS BAD: No self-introduction, no specific company detail (just "
+    "vague article reference), no experience mentioned, no impact metrics, "
+    "uses banned phrases ('struck a chord', 'resonates', 'passion'), and "
+    "no concrete ask."
+)
+
+
 def write_node(state: OutreachState) -> dict:
     try:
         lead = state.get("lead") or {}
@@ -407,101 +531,34 @@ def write_node(state: OutreachState) -> dict:
             recipient_desc += f", {lead_position}"
         recipient_desc += f" at {state['company_name']}"
 
+        job_title = (state.get("job_title") or "").strip()
+        has_job_context = bool(job_title)
+
+        if has_job_context:
+            system_content = _build_job_system_prompt(job_title) + _WRITE_STYLE_RULES
+        else:
+            system_content = _build_generic_system_prompt() + _WRITE_STYLE_RULES
+
+        human_parts = [
+            f"Recipient: {recipient_desc}",
+            f"Company Industry & Tech: {state['company_industry']}",
+            f"Company Context: {state['company_context'][:1500]}",
+            f"Candidate's Most Relevant Experience:\n{state['selected_internship']}",
+        ]
+        if has_job_context:
+            job_desc = (state.get("job_description") or "")[:1500]
+            human_parts.append(f"\nJob Posting Title: {job_title}")
+            if job_desc:
+                human_parts.append(f"Job Description Excerpt:\n{job_desc}")
+
         messages = [
-            SystemMessage(
-                content=(
-                    "You are writing a cold outreach email from Adish Shah to a hiring "
-                    "decision-maker. Your goal: get a reply by showing genuine knowledge "
-                    "of the company, demonstrating relevant experience with real impact, "
-                    "and making a low-friction ask.\n\n"
-                    "===== REQUIRED EMAIL STRUCTURE (follow this exactly) =====\n\n"
-                    "SECTION 1: INTRODUCTION + COMPANY HOOK (2 sentences)\n"
-                    "Sentence 1: Introduce yourself. You are Adish Shah, a Computer "
-                    "Engineering student at the University of Waterloo graduating in "
-                    "August 2026.\n"
-                    "Sentence 2: Reference something SPECIFIC about this company from the "
-                    "provided context. This must be a concrete detail: a named product, a "
-                    "specific technology choice, an engineering blog post title, a recent "
-                    "initiative, or a technical challenge the company is known for. "
-                    "Generic statements like 'your innovative work' or 'your engineering "
-                    "culture' are FORBIDDEN. If you cannot find a specific detail, name "
-                    "the company's core product and what it does.\n\n"
-                    "SECTION 2: EXPERIENCE + IMPACT + FIT (2-3 sentences)\n"
-                    "Sentence 3: Describe your most relevant internship experience and "
-                    "what you built, using the provided experience summary. Weave it in "
-                    "naturally, do NOT copy-paste it verbatim.\n"
-                    "Sentence 4: State at least one concrete, quantifiable impact from "
-                    "that experience (a number, percentage, scale metric, or measurable "
-                    "outcome). This MUST come from the provided experience summary.\n"
-                    "Sentence 5: Connect your experience to what this company does. "
-                    "Explain specifically why the skills and results from your internship "
-                    "would translate to their engineering challenges.\n\n"
-                    "SECTION 3: ASK (1-2 sentences)\n"
-                    "Sentence 6: State that you are looking for full-time Software "
-                    "Engineer roles starting September 2026.\n"
-                    "Sentence 7: Make a clear, low-friction ask. Either request a brief "
-                    "15-minute call, or ask whether the team is open to new grad "
-                    "applications. Keep it casual and confident.\n\n"
-                    "===== TONE AND STYLE RULES =====\n\n"
-                    "- Write like a real person sending a thoughtful email, not a template "
-                    "or a language model. Vary sentence length. Mix short punchy sentences "
-                    "with longer ones.\n"
-                    "- Be professional, direct, and confident. Write as a peer reaching "
-                    "out, not someone begging for a job.\n"
-                    "- Use natural connectors: 'I noticed', 'Figured I would reach out', "
-                    "'Would love to chat', 'I have been following'.\n"
-                    "- NEVER use these words or phrases anywhere in the email: 'passionate "
-                    "about', 'thrive', 'delve', 'leveraging', 'utilizing', 'I am excited "
-                    "to', 'I have always admired', 'I am a huge fan', 'resonates with me', "
-                    "'struck a chord', 'collaborative solutions', 'social capital'.\n"
-                    "- NEVER use em dashes, en dashes, or the ' - ' pattern. Use commas, "
-                    "periods, or rephrase instead.\n"
-                    "- NEVER use semicolons.\n"
-                    "- NEVER use bullet points, numbered lists, or any list formatting.\n"
-                    "- Write in flowing prose only.\n\n"
-                    "===== CRITICAL FORMATTING =====\n\n"
-                    "- Do NOT include ANY greeting (no Hi/Hello/Dear) at the start.\n"
-                    "- Do NOT include ANY sign-off (no Best/Regards/Sincerely/name) at "
-                    "the end.\n"
-                    "- The system adds 'Hi [FirstName],' before and 'Best Regards,\\n"
-                    "Adish Shah' after your body automatically.\n\n"
-                    "===== EXAMPLE OF A GOOD EMAIL BODY =====\n\n"
-                    "\"I'm Adish Shah, a Computer Engineering student at the University of "
-                    "Waterloo graduating this August. I came across Stripe's recent work on "
-                    "the Sorbet type checker for Ruby and the performance improvements your "
-                    "team shipped to the payments API latency. During my internship at "
-                    "Boosted.ai, I built a real-time data pipeline using Python and AWS that "
-                    "processed financial signals for ML models, reducing end-to-end latency "
-                    "by 35%. That kind of performance-critical backend work feels like a "
-                    "direct match for the infrastructure challenges at Stripe. I'm looking "
-                    "for full-time SWE roles starting September 2026. Would you be open to "
-                    "a quick 15-minute chat about new grad opportunities on your team?\"\n\n"
-                    "===== EXAMPLE OF A BAD EMAIL BODY (do NOT write like this) =====\n\n"
-                    "\"I came across your Engineering Spotlight article and it really struck "
-                    "a chord with me. The focus on collaborative solutions, social capital, "
-                    "and continuous learning resonates deeply with my own passion for "
-                    "teamwork and innovation. I'm reaching out about the software engineer "
-                    "role starting in September 2026.\"\n"
-                    "WHY IT IS BAD: No self-introduction, no specific company detail (just "
-                    "vague article reference), no experience mentioned, no impact metrics, "
-                    "uses banned phrases ('struck a chord', 'resonates', 'passion'), and "
-                    "no concrete ask."
-                )
-            ),
-            HumanMessage(
-                content=(
-                    f"Recipient: {recipient_desc}\n"
-                    f"Company Industry & Tech: {state['company_industry']}\n"
-                    f"Company Context: {state['company_context'][:1500]}\n"
-                    f"Candidate's Most Relevant Experience:\n{state['selected_internship']}"
-                )
-            ),
+            SystemMessage(content=system_content),
+            HumanMessage(content="\n".join(human_parts)),
         ]
         raw = structured_llm.invoke(messages)
         email = raw if isinstance(raw, ColdEmail) else ColdEmail.model_validate(raw)
 
         body = email.body.strip()
-        # Safety strip greeting/sign-off in case LLM ignores schema description
         body = re.sub(
             r"^(Hi|Hello|Dear|Hey)\s+[^,\n]*[,]?\s*\n*",
             "", body, count=1, flags=re.IGNORECASE
@@ -511,7 +568,6 @@ def write_node(state: OutreachState) -> dict:
             r"[,]?\s*\n.*$",
             "", body, flags=re.IGNORECASE | re.DOTALL
         ).strip()
-        # Strip any dashes the LLM slipped in
         body = body.replace("\u2014", ", ").replace("\u2013", ", ").replace(" - ", ", ")
 
         subject = email.subject.strip()

@@ -11,3 +11,4 @@ requests
 pypdf
 python-dotenv
 dnspython
+python-jobspy
