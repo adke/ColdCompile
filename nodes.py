@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from state import OutreachState
 from contact_providers import discover_contact
-from email_verifier import verify_email_smtp
+from email_verifier import verify_email
 from cache import read_cache, write_cache, run_stats
 
 logger = logging.getLogger(__name__)
@@ -268,7 +268,7 @@ def discover_contact_node(state: OutreachState) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Node 4: Verify — SMTP-based verification
+# Node 4: Verify — MyEmailVerifier (skipped for Hunter-sourced leads)
 # ---------------------------------------------------------------------------
 def verify_node(state: OutreachState) -> dict:
     lead = state.get("lead")
@@ -276,25 +276,16 @@ def verify_node(state: OutreachState) -> dict:
         logger.info("[verify] No email to verify, marking bounced")
         return {"status": "bounced"}
 
-    if lead.get("source") == "hunter":
-        logger.info("[verify] Skipping SMTP check for Hunter-verified %s", lead["email"])
+    source = lead.get("source", "")
+    if source == "hunter":
+        logger.info("[verify] Skipping MyEmailVerifier for Hunter-verified %s", lead["email"])
         return {"status": "pending"}
 
-    try:
-        logger.info("[verify] SMTP checking %s", lead["email"])
-        result = verify_email_smtp(lead["email"])
-        logger.info("[verify] %s -> %s", lead["email"], result)
-        if result == "valid":
-            return {"status": "pending"}
-        elif result == "catch_all":
-            if lead.get("source") == "tavily":
-                return {"status": "pending"}
-            return {"status": "bounced"}
-        else:
-            return {"status": "bounced"}
-    except Exception as e:
-        logger.warning("[verify] Error for %s (continuing anyway): %s", lead["email"], e)
+    result = verify_email(lead["email"])
+    logger.info("[verify] %s -> %s (source=%s)", lead["email"], result, source or "?")
+    if result in ("valid", "catch_all"):
         return {"status": "pending"}
+    return {"status": "bounced"}
 
 
 # ---------------------------------------------------------------------------

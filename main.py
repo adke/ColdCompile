@@ -188,6 +188,16 @@ if __name__ == "__main__":
             tqdm.write(f"  -> Skipped: No new contact found for {company}")
         elif result["status"] == "bounced":
             tqdm.write(f"  -> Skipped: Email bounced ({lead_email})")
+            if lead_email:
+                contacted.setdefault(company, []).append({
+                    "name": lead_name,
+                    "email": lead_email,
+                    "position": lead.get("position", ""),
+                    "source": lead.get("source", "unknown"),
+                    "date": str(date.today()),
+                    "status": "bounced",
+                })
+                save_contacted(contacted)
         else:
             tqdm.write(f"  -> Ended with status: {result['status']}")
 
@@ -199,10 +209,12 @@ if __name__ == "__main__":
     print("\n" + "=" * 50)
     print("RUN SUMMARY")
     print("=" * 50)
-    print(f"  Companies processed : {len(rows)}")
-    print(f"  Tavily API calls    : {run_stats['tavily_api_calls']}")
-    print(f"  Hunter API calls    : {run_stats['hunter_api_calls']}")
-    print(f"  Cache hits          : {run_stats['cache_hits']}")
-    print(f"  Cache misses        : {run_stats['cache_misses']}")
+    print(f"  Companies processed        : {len(rows)}")
+    print(f"  Tavily API calls           : {run_stats['tavily_api_calls']}")
+    print(f"  Hunter API calls           : {run_stats['hunter_api_calls']}")
+    print(f"  Serper API calls           : {run_stats['serper_api_calls']}")
+    print(f"  MyEmailVerifier API calls  : {run_stats['myemailverifier_api_calls']}")
+    print(f"  Cache hits                 : {run_stats['cache_hits']}")
+    print(f"  Cache misses               : {run_stats['cache_misses']}")
     print("=" * 50)
     print("Done!")

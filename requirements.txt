@@ -10,5 +10,4 @@ google-auth-httplib2
 requests
 pypdf
 python-dotenv
-dnspython
 python-jobspy

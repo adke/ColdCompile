@@ -148,10 +148,12 @@ def _print_cycle_summary(cycle_stats: dict, store_summary: dict) -> None:
     print(f"  Bounced             : {cycle_stats.get('bounced', 0)}")
     print(f"  Failed              : {cycle_stats.get('failed', 0)}")
     print(f"\n  Store totals -> {store_summary}")
-    print(f"  Tavily API calls    : {run_stats['tavily_api_calls']}")
-    print(f"  Hunter API calls    : {run_stats['hunter_api_calls']}")
-    print(f"  Cache hits          : {run_stats['cache_hits']}")
-    print(f"  Cache misses        : {run_stats['cache_misses']}")
+    print(f"  Tavily API calls           : {run_stats['tavily_api_calls']}")
+    print(f"  Hunter API calls           : {run_stats['hunter_api_calls']}")
+    print(f"  Serper API calls           : {run_stats['serper_api_calls']}")
+    print(f"  MyEmailVerifier API calls  : {run_stats['myemailverifier_api_calls']}")
+    print(f"  Cache hits                 : {run_stats['cache_hits']}")
+    print(f"  Cache misses               : {run_stats['cache_misses']}")
     print(f"{'=' * 60}\n")
 
 
@@ -262,6 +264,16 @@ def run_cycle(resume_text: str, contacted: dict, dry_run: bool = False) -> dict:
         elif final_status == "bounced":
             stats["bounced"] += 1
             tqdm.write(f"  -> Skipped: Email bounced ({lead_email})")
+            if lead_email:
+                contacted.setdefault(company, []).append({
+                    "name": lead_name,
+                    "email": lead_email,
+                    "position": lead.get("position", ""),
+                    "source": lead.get("source", "unknown"),
+                    "date": str(date.today()),
+                    "status": "bounced",
+                })
+                save_contacted(contacted)
             update_status(job_id, "skipped")
         else:
             stats["failed"] += 1
