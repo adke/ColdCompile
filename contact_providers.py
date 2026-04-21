@@ -6,6 +6,7 @@ import requests as http_requests
 from tavily import TavilyClient
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage
+from pydantic import BaseModel, Field
 
 from cache import read_cache, write_cache, run_stats
 from email_verifier import verify_email
@@ -294,6 +295,32 @@ def _extract_domain_emails(text: str, domain: str) -> list[str]:
     return ordered
 
 
+class EmailPersonPairing(BaseModel):
+    """Structured pairing of an email address with a person's name and title."""
+
+    is_role_inbox: bool = Field(
+        description=(
+            "True if the email is a shared/role inbox such as info@, support@, "
+            "careers@, hr@, hello@, contact@, admin@, team@, noreply@, etc. "
+            "When true, set name and title to empty strings."
+        )
+    )
+    name: str = Field(
+        description=(
+            "The person's full name. Prefer a name found near the email in the "
+            "snippets. If none is found, infer from the email's local-part "
+            "(e.g., john.doe@x.com -> 'John Doe'). Empty string if is_role_inbox "
+            "is true."
+        )
+    )
+    title: str = Field(
+        description=(
+            "The person's job title if found in the snippets. Empty string if not "
+            "found — do NOT invent one. Empty string if is_role_inbox is true."
+        )
+    )
+
+
 def _pair_email_with_person(
     email: str, snippets: list[dict], company: str
 ) -> tuple[str, str]:
@@ -310,20 +337,16 @@ def _pair_email_with_person(
 
     try:
         llm = _get_llm()
+        structured_llm = llm.with_structured_output(EmailPersonPairing)
         messages = [
             SystemMessage(
                 content=(
                     "Given an email address and web search snippets, determine the "
-                    "person's full name and job title.\n"
-                    "Prefer a name/title found near the email in the snippets. If "
-                    "none is found, infer the name from the email's local-part "
-                    "(e.g., john.doe@x.com -> John Doe). Leave title empty if not "
-                    "found — do not invent one.\n"
-                    "If the email is clearly a shared/role inbox (info, support, "
-                    "careers, hr, hello, contact, admin, team, noreply, etc.), "
-                    "output: UNKNOWN | \n"
-                    "Output exactly one line: Name | Title\n"
-                    "Output ONLY the single line, nothing else."
+                    "person's full name and job title. Prefer evidence found near "
+                    "the email in the snippets; otherwise infer the name from the "
+                    "email's local-part. Never invent a title. If the email is a "
+                    "shared/role inbox, mark is_role_inbox=true and leave name "
+                    "and title empty."
                 )
             ),
             HumanMessage(
@@ -334,13 +357,14 @@ def _pair_email_with_person(
                 )
             ),
         ]
-        resp = llm.invoke(messages)
-        text = resp.content if isinstance(resp.content, str) else str(resp.content)
-        line = text.strip().split("\n", 1)[0].strip()
-        if "|" not in line or line.upper().startswith("UNKNOWN"):
+        result = structured_llm.invoke(messages)
+        if not isinstance(result, EmailPersonPairing):
+            logger.debug("[serper-pair] Unexpected LLM result type for %s: %r",
+                         email, type(result))
             return "", ""
-        name_part, title_part = line.split("|", 1)
-        return name_part.strip(), title_part.strip()
+        if result.is_role_inbox:
+            return "", ""
+        return result.name.strip(), result.title.strip()
     except Exception as e:
         logger.debug("[serper-pair] LLM pairing failed for %s: %s", email, e)
         return "", ""
