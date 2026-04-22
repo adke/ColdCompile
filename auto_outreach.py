@@ -196,9 +196,10 @@ def run_cycle(resume_text: str, contacted: dict, dry_run: bool = False) -> dict:
         return dict(stats)
 
     target_role = SCRAPER_CONFIG.get("target_role", "University Recruiter")
+    jobs_to_process = new_jobs
     jobs_with_results: list[dict] = []
 
-    for i, job in enumerate(tqdm(new_jobs, desc="Processing jobs", unit="job", position=0, leave=True)):
+    for i, job in enumerate(tqdm(jobs_to_process, desc="Processing jobs", unit="job", position=0, leave=True)):
         company = job["company"]
         job_id = job["id"]
 
@@ -282,7 +283,7 @@ def run_cycle(resume_text: str, contacted: dict, dry_run: bool = False) -> dict:
 
         jobs_with_results.append(job_result)
 
-        if i < len(new_jobs) - 1:
+        if i < len(jobs_to_process) - 1:
             time.sleep(1)
 
     _print_apply_links(jobs_with_results)

@@ -2,7 +2,6 @@ SCRAPER_CONFIG = {
     "search_queries": [
         "software engineer new grad",
         "new grad software developer 2026",
-        "junior software engineer",
     ],
     "location": "USA",
     "sites": ["linkedin", "indeed", "glassdoor", "zip_recruiter", "google"],
