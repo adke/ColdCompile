@@ -1,0 +1,19 @@
+langgraph>=0.2.45
+langchain-openai
+langchain-core
+langchain-community
+tavily-python
+google-api-python-client
+google-auth-oauthlib
+google-auth-httplib2
+requests
+pypdf
+python-dotenv
+python-jobspy
+tqdm
+
+# Web layer
+fastapi>=0.115
+uvicorn[standard]>=0.32
+sse-starlette>=2.1
+python-multipart>=0.0.12

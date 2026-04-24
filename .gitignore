@@ -1,24 +1,32 @@
-# Secrets & credentials
-.env
-token.json
-credentials.json
-
-# Personal / sensitive data
-targets.csv
-contacted.json
-scraped_jobs.json
-resume.pdf
-
-# Claude project files
-.claude/
-
 # Python artifacts
 __pycache__/
-venv/
-.venv/
 *.pyc
 *.pyo
-.cache/
+venv/
+.venv/
 
-# macOS
+# Backend secrets + data
+backend/.env
+backend/token.json
+backend/credentials.json
+backend/data/.cache/
+backend/data/contacted.json
+backend/data/scraped_jobs.json
+backend/data/targets.csv
+backend/data/resume.pdf
+backend/data/settings.json
+backend/data/scraper_config.json
+backend/data/cycles.json
+
+# Frontend build output
+frontend/.next/
+frontend/node_modules/
+frontend/.env*.local
+frontend/.vercel/
+frontend/next-env.d.ts
+frontend/tsconfig.tsbuildinfo
+
+# Editor / OS junk
 .DS_Store
+.claude/
+.cursor/

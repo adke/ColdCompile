@@ -1,0 +1,338 @@
+/**
+ * Typed API client for the FastAPI backend.
+ *
+ * All requests are same-origin `/api/*` thanks to the rewrite in
+ * next.config.mjs (see NEXT_PUBLIC_API_BASE for override). Server-Sent Events
+ * go through the same proxy, so EventSource works without CORS.
+ */
+
+import type {
+  ContactedEntry,
+  ContactedHistory,
+  CsvTarget,
+  NodeResult,
+  RunStats,
+  ScrapedJob,
+  ScraperConfig,
+} from "./types"
+
+const BASE = process.env.NEXT_PUBLIC_API_BASE ?? ""
+
+export class ApiError extends Error {
+  status: number
+  body: unknown
+  constructor(status: number, message: string, body: unknown) {
+    super(message)
+    this.status = status
+    this.body = body
+  }
+}
+
+async function request<T>(
+  path: string,
+  init?: RequestInit & { json?: unknown },
+): Promise<T> {
+  const headers = new Headers(init?.headers)
+  let body = init?.body
+  if (init?.json !== undefined) {
+    headers.set("Content-Type", "application/json")
+    body = JSON.stringify(init.json)
+  }
+  const res = await fetch(`${BASE}${path}`, { ...init, headers, body })
+  if (!res.ok) {
+    let payload: unknown = null
+    try {
+      payload = await res.json()
+    } catch {
+      try {
+        payload = await res.text()
+      } catch {
+        payload = null
+      }
+    }
+    const msg =
+      payload &&
+      typeof payload === "object" &&
+      "detail" in payload &&
+      typeof (payload as { detail: unknown }).detail === "string"
+        ? (payload as { detail: string }).detail
+        : `Request failed: ${res.status} ${res.statusText}`
+    throw new ApiError(res.status, msg, payload)
+  }
+  if (res.status === 204) return undefined as T
+  const text = await res.text()
+  return (text ? JSON.parse(text) : undefined) as T
+}
+
+// ---------- Dashboard -------------------------------------------------------
+
+export interface JobSummaryResp {
+  total: number
+  new: number
+  processing: number
+  drafted: number
+  skipped: number
+  failed: number
+}
+
+export interface SchedulerStateResp {
+  running: boolean
+  secondsUntilNextRun: number | null
+  lastCycleAt: string | null
+  lastCycle: {
+    cycle?: number
+    scraped?: number
+    new?: number
+    drafted?: number
+    no_lead?: number
+    bounced?: number
+    failed?: number
+    timestamp?: string
+  } | null
+  currentCycle?: number
+}
+
+export interface LastCsvRunResp {
+  batch_id: string | null
+  started_at: string | null
+  finished_at: string | null
+  total_rows: number
+  drafted: number
+  skipped: number
+  failed: number
+}
+
+export interface CycleStatsResp {
+  cycle: number
+  scraped: number
+  new: number
+  drafted: number
+  timestamp?: string | null
+}
+
+export interface DashboardSummaryResp {
+  runStats: RunStats
+  jobSummary: JobSummaryResp
+  schedulerState: SchedulerStateResp
+  scraperConfig: ScraperConfig
+  lastCsvRun: LastCsvRunResp | null
+  cycleTimeline: CycleStatsResp[]
+  recentJobs: ScrapedJob[]
+  recentContacts: (ContactedEntry & { company: string })[]
+}
+
+export const dashboard = {
+  summary: () => request<DashboardSummaryResp>("/api/dashboard/summary"),
+}
+
+// ---------- Jobs ------------------------------------------------------------
+
+export const jobs = {
+  list: (params?: { status?: string; q?: string; limit?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.status) qs.set("status", params.status)
+    if (params?.q) qs.set("q", params.q)
+    if (params?.limit) qs.set("limit", String(params.limit))
+    const suffix = qs.toString() ? `?${qs.toString()}` : ""
+    return request<ScrapedJob[]>(`/api/jobs${suffix}`)
+  },
+  get: (id: string) => request<ScrapedJob>(`/api/jobs/${encodeURIComponent(id)}`),
+  run: (id: string) =>
+    request<{ run_id: string; job_id: string }>(
+      `/api/jobs/${encodeURIComponent(id)}/run`,
+      { method: "POST" },
+    ),
+}
+
+// ---------- Contacts --------------------------------------------------------
+
+export const contacts = {
+  list: () => request<ContactedHistory>("/api/contacts"),
+  flat: () =>
+    request<(ContactedEntry & { company: string })[]>("/api/contacts/flat"),
+  exportUrl: () => `${BASE}/api/contacts/export`,
+}
+
+// ---------- CSV batch -------------------------------------------------------
+
+export const csv = {
+  runFile: (file: File) => {
+    const fd = new FormData()
+    fd.append("file", file)
+    return request<{ batch_id: string; rows: number }>("/api/csv/run", {
+      method: "POST",
+      body: fd,
+    })
+  },
+  runRows: (rows: CsvTarget[]) =>
+    request<{ batch_id: string; rows: number }>("/api/csv/run", {
+      method: "POST",
+      json: { rows },
+    }),
+  state: () => request<LastCsvRunResp | null>("/api/csv/state"),
+}
+
+// ---------- Scheduler -------------------------------------------------------
+
+export const scheduler = {
+  state: () => request<SchedulerStateResp>("/api/scheduler/state"),
+  config: () => request<ScraperConfig>("/api/scheduler/config"),
+  saveConfig: (config: ScraperConfig) =>
+    request<ScraperConfig>("/api/scheduler/config", {
+      method: "PUT",
+      json: config,
+    }),
+  start: () => request<SchedulerStateResp>("/api/scheduler/start", { method: "POST" }),
+  stop: () => request<SchedulerStateResp>("/api/scheduler/stop", { method: "POST" }),
+  trigger: () =>
+    request<SchedulerStateResp>("/api/scheduler/trigger", { method: "POST" }),
+}
+
+// ---------- Settings --------------------------------------------------------
+
+export interface RedactedKey {
+  present: boolean
+  last4: string
+}
+
+export interface SettingsResp {
+  api_keys: Record<string, RedactedKey>
+  models: { ollama?: string; openrouter_email?: string } & Record<string, string>
+  resume: { filename?: string; exists: boolean; size_bytes: number }
+  gmail: { credentials_uploaded: boolean; connected: boolean }
+  runtime: { auto_start_scheduler: boolean } & Record<string, unknown>
+}
+
+export const settings = {
+  get: () => request<SettingsResp>("/api/settings"),
+  saveKeys: (keys: Partial<Record<string, string>>) =>
+    request<SettingsResp>("/api/settings/keys", { method: "PUT", json: keys }),
+  saveModels: (models: Partial<Record<string, string>>) =>
+    request<SettingsResp>("/api/settings/models", { method: "PUT", json: models }),
+  uploadResume: (file: File) => {
+    const fd = new FormData()
+    fd.append("file", file)
+    return request<SettingsResp>("/api/settings/resume", {
+      method: "POST",
+      body: fd,
+    })
+  },
+  gmailStatus: () =>
+    request<{ credentials_uploaded: boolean; connected: boolean }>(
+      "/api/settings/gmail",
+    ),
+  uploadGmailCredentials: (file: File) => {
+    const fd = new FormData()
+    fd.append("file", file)
+    return request<SettingsResp>("/api/settings/gmail/credentials", {
+      method: "POST",
+      body: fd,
+    })
+  },
+  disconnectGmail: () =>
+    request<SettingsResp>("/api/settings/gmail", { method: "DELETE" }),
+}
+
+// ---------- Server-Sent Events ---------------------------------------------
+
+export type PipelineEvent =
+  | {
+      type: "pipeline_start"
+      run_id: string
+      job_id?: string | null
+      trigger: string
+      company?: string
+      started_at: string
+      status?: string
+    }
+  | {
+      type: "node_start"
+      node: NodeResult["name"]
+      note?: string
+    }
+  | {
+      type: "node_complete"
+      node: NodeResult["name"]
+      status: "success" | "skipped" | "error"
+      duration_ms?: number
+      note?: string
+      reveal?: Record<string, unknown>
+    }
+  | {
+      type: "pipeline_complete"
+      run_id: string
+      job_id?: string | null
+      status: string
+      final_status?: string
+      finished_at: string
+    }
+
+export type GlobalEvent =
+  | PipelineEvent
+  | {
+      type: "scheduler_heartbeat"
+      running: boolean
+      secondsUntilNextRun: number | null
+      lastCycleAt: string | null
+      lastCycle: SchedulerStateResp["lastCycle"]
+      currentCycle?: number
+    }
+  | { type: "cycle_start"; cycle: number; started_at: string; manual: boolean }
+  | {
+      type: "cycle_complete"
+      cycle: number
+      stats: SchedulerStateResp["lastCycle"]
+      manual: boolean
+    }
+  | { type: "job_created"; job: ScrapedJob }
+  | {
+      type: "job_updated"
+      id: string
+      status: string
+      run_id?: string | null
+    }
+  | {
+      type: "csv_batch_start"
+      batch_id: string
+      rows: number
+      started_at: string
+    }
+  | {
+      type: "csv_row_complete"
+      batch_id: string
+      row_index: number
+      company: string
+      status: string
+    }
+  | {
+      type: "csv_batch_complete"
+      batch_id: string
+      stats: { drafted: number; skipped: number; failed: number }
+      finished_at: string
+    }
+
+function subscribe<T>(path: string, onEvent: (event: T) => void): () => void {
+  const source = new EventSource(`${BASE}${path}`)
+  source.onmessage = (msg) => {
+    if (!msg.data) return
+    try {
+      onEvent(JSON.parse(msg.data) as T)
+    } catch (err) {
+      console.warn("[api] failed to parse SSE payload", err, msg.data)
+    }
+  }
+  source.onerror = (err) => {
+    console.debug("[api] SSE error", err)
+  }
+  return () => source.close()
+}
+
+export const events = {
+  subscribeGlobal: (onEvent: (event: GlobalEvent) => void) =>
+    subscribe<GlobalEvent>("/api/events", onEvent),
+  subscribeRun: (runId: string, onEvent: (event: PipelineEvent) => void) =>
+    subscribe<PipelineEvent>(
+      `/api/events/runs/${encodeURIComponent(runId)}`,
+      onEvent,
+    ),
+}
