@@ -150,6 +150,16 @@ export function LiveJobDetail({
     setIsLive(Boolean(initialJob.run_id) || initialJob.status === "processing")
   }, [initialJob])
 
+  const refreshFromServer = useCallback(async () => {
+    try {
+      const fresh = await jobsApi.get(initialJob.id)
+      setWorking(fresh)
+      if (fresh.run_id) setRunId(fresh.run_id)
+    } catch (err) {
+      console.warn("[job detail] refresh failed", err)
+    }
+  }, [initialJob.id, setWorking])
+
   useEffect(() => {
     if (!runId) return
     let cancelled = false
@@ -207,16 +217,6 @@ export function LiveJobDetail({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId])
-
-  const refreshFromServer = useCallback(async () => {
-    try {
-      const fresh = await jobsApi.get(initialJob.id)
-      setWorking(fresh)
-      if (fresh.run_id) setRunId(fresh.run_id)
-    } catch (err) {
-      console.warn("[job detail] refresh failed", err)
-    }
-  }, [initialJob.id, setWorking])
 
   const handleRun = useCallback(async () => {
     setRunError(null)
