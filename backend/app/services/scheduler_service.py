@@ -203,7 +203,13 @@ class SchedulerService:
         })
 
         raw_jobs: list[dict] = await asyncio.to_thread(scrape_new_grad_jobs)
-        new_jobs: list[dict] = await asyncio.to_thread(add_jobs, raw_jobs)
+        max_per_cycle = int(SCRAPER_CONFIG.get("max_jobs_per_cycle", 10))
+        capped_jobs = raw_jobs[:max_per_cycle]
+        logger.info(
+            "[scheduler] Scraped %d raw jobs, capping to %d for this cycle",
+            len(raw_jobs), len(capped_jobs),
+        )
+        new_jobs: list[dict] = await asyncio.to_thread(add_jobs, capped_jobs)
         for job in new_jobs:
             self.bus.publish(GLOBAL_TOPIC, {"type": "job_created", "job": job})
 

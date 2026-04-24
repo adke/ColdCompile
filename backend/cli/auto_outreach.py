@@ -116,7 +116,11 @@ def run_cycle(resume_text: str, contacted: dict, dry_run: bool = False) -> dict:
     raw_jobs = scrape_new_grad_jobs()
     stats["scraped"] = len(raw_jobs)
 
-    new_jobs = add_jobs(raw_jobs)
+    max_per_cycle = SCRAPER_CONFIG.get("max_jobs_per_cycle", 10)
+    capped_jobs = raw_jobs[:max_per_cycle]
+    print(f"  Scraped {len(raw_jobs)} raw jobs, capping to {len(capped_jobs)} for this cycle")
+
+    new_jobs = add_jobs(capped_jobs)
     stats["new"] = len(new_jobs)
 
     _print_job_table(new_jobs)

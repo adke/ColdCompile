@@ -24,9 +24,10 @@ _DEFAULTS: dict = {
     "location": "USA",
     "sites": ["linkedin", "indeed", "glassdoor", "zip_recruiter", "google"],
     "interval_minutes": 30,
-    "results_per_query": 25,
+    "results_per_query": 10,
     "hours_old": 72,
     "target_role": "University Recruiter",
+    "max_jobs_per_cycle": 10,
 }
 
 _DEFAULT_POSITIVE_KEYWORDS: list[str] = [

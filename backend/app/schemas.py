@@ -89,6 +89,7 @@ class ScraperConfigModel(BaseModel):
     results_per_query: int
     hours_old: int
     target_role: str
+    max_jobs_per_cycle: int = 10
     positive_keywords: list[str] = Field(default_factory=list)
     negative_keywords: list[str] = Field(default_factory=list)
 
