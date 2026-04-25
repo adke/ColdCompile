@@ -100,3 +100,13 @@ def get_all_jobs() -> list[dict]:
 def get_job(job_id: str) -> dict | None:
     store = _load_store()
     return store.get("jobs", {}).get(job_id)
+
+
+def clear_jobs() -> int:
+    """Delete all jobs from the store. Returns the number of jobs removed."""
+    store = _load_store()
+    count = len(store.get("jobs", {}))
+    store["jobs"] = {}
+    _save_store(store)
+    logger.info("[job_store] Cleared %d jobs from store", count)
+    return count

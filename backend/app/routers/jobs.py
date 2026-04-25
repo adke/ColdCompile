@@ -9,7 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pypdf import PdfReader
 
-from backend.core.job_store import get_all_jobs, get_job
+from backend.core.job_store import clear_jobs, get_all_jobs, get_job
 from backend.core.scraper_config import SCRAPER_CONFIG
 from backend.core.state import OutreachState
 
@@ -54,6 +54,13 @@ def list_jobs(
 ):
     jobs = [j for j in get_all_jobs() if _matches(j, status, q)][:limit]
     return [_decorate(j, pipeline) for j in jobs]
+
+
+@router.delete("", status_code=200)
+def delete_all_jobs():
+    """Clear every job from the store."""
+    count = clear_jobs()
+    return {"deleted": count}
 
 
 @router.get("/{job_id}", response_model=ScrapedJob)
