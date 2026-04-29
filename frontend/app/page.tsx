@@ -13,7 +13,6 @@ import {
   Gauge,
   Database,
   Clock,
-  FileSpreadsheet,
   Info,
   RefreshCw,
 } from "lucide-react"
@@ -134,17 +133,13 @@ function DashboardBody() {
       />
 
       <div className="flex flex-col gap-6 px-6 py-6 md:px-10 md:py-8">
-        <section aria-label="Run status" className="grid gap-4 lg:grid-cols-2">
-          <CsvStatusCard state={data.lastCsvRun} />
-        </section>
-
         <section aria-label="Key metrics" className="flex flex-col gap-3">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Info className="size-3.5" />
             <span>
               Every number below is{" "}
               <strong className="text-foreground">cumulative across all time</strong>
-              {" "}— counting every job the scraper has ever seen and every CSV batch ever run.
+              {" "}— counting only jobs in scraped_jobs.json.
             </span>
           </div>
           <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -160,16 +155,10 @@ function DashboardBody() {
             <StatTile
               icon={<Send className="size-4 text-success" />}
               label="Drafts created"
-              scope="All-time · both triggers"
-              scopeTooltip="Total successful Gmail drafts ever produced, summed across every scraper cycle and every CSV batch."
+              scope="All-time · scraper"
+              scopeTooltip="Lifetime count of scraped jobs whose pipeline run successfully produced a Gmail draft."
               value={counts.totalDrafts}
-              hint={
-                <>
-                  <span className="text-info">{counts.scraperDrafts} scraper</span>
-                  <span className="text-muted-foreground"> · </span>
-                  <span className="text-warning">{counts.csvDrafts} CSV</span>
-                </>
-              }
+              hint="Successful Gmail drafts from scraped jobs"
               accent="success"
             />
             <StatTile
@@ -184,10 +173,10 @@ function DashboardBody() {
             <StatTile
               icon={<MailX className="size-4 text-destructive" />}
               label="Failed"
-              scope="All-time"
+              scope="All-time · scraper"
               scopeTooltip="Lifetime count of pipeline runs that errored out (Tavily timeout, OpenRouter failure, Gmail auth, etc.)."
               value={counts.failed}
-              hint={`${counts.bouncedEmails} bounced emails separately`}
+              hint="Pipeline errors while processing scraped jobs"
               accent={counts.failed ? "destructive" : "default"}
             />
           </div>
@@ -411,114 +400,14 @@ function DashboardBody() {
 }
 
 function computeCounts(data: DashboardSummaryResp) {
-  const contacts = data.recentContacts
-  const bounced = contacts.filter((c) => c.status === "bounced").length
-  const scraperDrafts = contacts.filter(
-    (c) => c.trigger !== "csv" && c.status !== "bounced",
-  ).length
-  const csvDrafts = contacts.filter(
-    (c) => c.trigger === "csv" && c.status !== "bounced",
-  ).length
-  const totalDrafts = data.jobSummary.drafted || scraperDrafts + csvDrafts
-
   return {
     jobsInStore: data.jobSummary.total,
     newInStore: data.jobSummary.new,
     processingInStore: data.jobSummary.processing,
-    totalDrafts,
-    scraperDrafts,
-    csvDrafts,
+    totalDrafts: data.jobSummary.drafted,
     skipped: data.jobSummary.skipped,
     failed: data.jobSummary.failed,
-    bouncedEmails: bounced,
-    totalContacts: contacts.length,
   }
-}
-
-function CsvStatusCard({
-  state,
-}: {
-  state: DashboardSummaryResp["lastCsvRun"]
-}) {
-  return (
-    <div
-      className="stripe-card relative overflow-hidden p-5 stagger-reveal"
-      style={{ animationDelay: "40ms" }}
-    >
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-            <FileSpreadsheet className="size-5 magnetic-icon" strokeWidth={1.75} />
-          </div>
-          <div>
-            <p className="font-semibold text-foreground" style={{ letterSpacing: "-0.01em" }}>
-              CSV Batch
-            </p>
-            <p className="text-xs text-muted-foreground">Manual · on-demand</p>
-          </div>
-        </div>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">
-          <span className="inline-block size-2 rounded-full bg-muted-foreground/50" />
-          Idle
-        </span>
-      </div>
-
-      <div className="mt-5">
-        <p className="stripe-caption">
-          {state?.started_at
-            ? `Last batch · ${formatTimestamp(state.started_at)}`
-            : "No batches yet"}
-        </p>
-        <div className="mt-1 flex items-baseline gap-2">
-          <span
-            className="text-3xl font-bold text-foreground"
-            style={{ letterSpacing: "-0.02em" }}
-          >
-            {state?.total_rows ?? 0}
-          </span>
-          <span className="text-sm text-muted-foreground">rows</span>
-        </div>
-      </div>
-
-      <div className="mt-5 grid grid-cols-3 gap-3 border-t border-border pt-4">
-        <Stat
-          label="Drafted"
-          value={
-            <span className="text-success font-semibold">{state?.drafted ?? 0}</span>
-          }
-        />
-        <Stat
-          label="Skipped"
-          value={
-            <span className="text-warning font-semibold">{state?.skipped ?? 0}</span>
-          }
-        />
-        <Stat
-          label="Failed"
-          value={
-            <span className="text-destructive font-semibold">{state?.failed ?? 0}</span>
-          }
-        />
-      </div>
-
-      <Link
-        href="/csv"
-        className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-primary transition-all hover:gap-2"
-        style={{ transitionTimingFunction: "cubic-bezier(0.16, 1, 0.3, 1)" }}
-      >
-        Upload CSV <ArrowRight className="size-3" />
-      </Link>
-    </div>
-  )
-}
-
-function Stat({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div>
-      <p className="stripe-caption">{label}</p>
-      <p className="mt-0.5 font-mono text-xs text-foreground">{value}</p>
-    </div>
-  )
 }
 
 function LegendDot({ className }: { className: string }) {
@@ -687,20 +576,6 @@ function ErrorBanner({
       </Button>
     </div>
   )
-}
-
-function formatTimestamp(iso: string): string {
-  try {
-    const date = new Date(iso)
-    return date.toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    })
-  } catch {
-    return iso
-  }
 }
 
 function shortTimestamp(iso: string): string {
