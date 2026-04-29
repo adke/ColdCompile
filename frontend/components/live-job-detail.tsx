@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
 import {
   AlertTriangle,
   ArrowDown,
@@ -119,81 +119,49 @@ function resetForFreshRun(job: ScrapedJob): ScrapedJob {
   }
 }
 
-export function LiveJobDetail({
-  initialJob,
-  onJobChange,
-}: {
-  initialJob: ScrapedJob
-  onJobChange?: (job: ScrapedJob) => void
-}) {
-  const [job, setJob] = useState<ScrapedJob>(() => cloneJob(initialJob))
-  const [runId, setRunId] = useState<string | null>(initialJob.run_id ?? null)
-  const [isLive, setIsLive] = useState<boolean>(
-    Boolean(initialJob.run_id) || initialJob.status === "processing",
-  )
-  const [runError, setRunError] = useState<string | null>(null)
-  const workingRef = useRef<ScrapedJob>(job)
+// ---------------------------------------------------------------------------
+// Reducer — every SSE event is dispatched here. Because React guarantees
+// `dispatch` has a stable identity, we never have stale-closure problems
+// in the SSE useEffect (the old code used a `workingRef` + `setWorking`
+// workaround that was fragile and the root cause of stale pipeline updates).
+// ---------------------------------------------------------------------------
 
-  const setWorking = useCallback(
-    (next: ScrapedJob) => {
-      workingRef.current = next
-      setJob(next)
-      onJobChange?.(next)
-    },
-    [onJobChange],
-  )
+type Action =
+  | { kind: "reset"; job: ScrapedJob }
+  | { kind: "event"; event: PipelineEvent }
+  | { kind: "server_refresh"; job: ScrapedJob }
 
-  useEffect(() => {
-    workingRef.current = initialJob
-    setJob(cloneJob(initialJob))
-    setRunId(initialJob.run_id ?? null)
-    setIsLive(Boolean(initialJob.run_id) || initialJob.status === "processing")
-  }, [initialJob])
+function jobReducer(state: ScrapedJob, action: Action): ScrapedJob {
+  switch (action.kind) {
+    // Parent handed us a new initial snapshot (e.g. page navigation).
+    case "reset":
+      return cloneJob(action.job)
 
-  const refreshFromServer = useCallback(async () => {
-    try {
-      const fresh = await jobsApi.get(initialJob.id)
-      setWorking(fresh)
-      if (fresh.run_id) setRunId(fresh.run_id)
-    } catch (err) {
-      console.warn("[job detail] refresh failed", err)
-    }
-  }, [initialJob.id, setWorking])
+    // Full server refresh — replace everything.
+    case "server_refresh":
+      return cloneJob(action.job)
 
-  useEffect(() => {
-    if (!runId) return
-    let cancelled = false
-    setIsLive(true)
-    const close = events.subscribeRun(runId, (event) => {
-      if (cancelled) return
-      applyEvent(event)
-    })
-    const applyEvent = (event: PipelineEvent) => {
+    // An SSE event arrived — apply it to the current state.
+    case "event": {
+      const { event } = action
       switch (event.type) {
-        case "pipeline_start": {
-          setWorking(resetForFreshRun(workingRef.current))
-          break
-        }
-        case "node_start": {
-          setWorking(applyStart(workingRef.current, event.node, event.note))
-          break
-        }
-        case "node_complete": {
-          setWorking(
-            applyComplete(
-              workingRef.current,
-              event.node,
-              event.status,
-              event.duration_ms,
-              event.note,
-              event.reveal as Reveal | undefined,
-            ),
+        case "pipeline_start":
+          return resetForFreshRun(state)
+
+        case "node_start":
+          return applyStart(state, event.node, event.note)
+
+        case "node_complete":
+          return applyComplete(
+            state,
+            event.node,
+            event.status,
+            event.duration_ms,
+            event.note,
+            event.reveal as Reveal | undefined,
           )
-          break
-        }
+
         case "pipeline_complete": {
-          setIsLive(false)
-          setRunId(null)
           const pipelineStatus = event.status as ScrapedJob["pipeline_status"]
           const jobStatusMap: Record<string, ScrapedJob["status"]> = {
             drafted: "drafted",
@@ -201,22 +169,90 @@ export function LiveJobDetail({
             bounced: "skipped",
             failed: "failed",
           }
-          setWorking({
-            ...workingRef.current,
+          return {
+            ...state,
             pipeline_status: pipelineStatus,
-            status: jobStatusMap[pipelineStatus ?? ""] ?? workingRef.current.status,
-          })
-          void refreshFromServer()
-          break
+            status: jobStatusMap[pipelineStatus ?? ""] ?? state.status,
+          }
         }
+
+        default:
+          return state
       }
     }
+
+    default:
+      return state
+  }
+}
+
+export function LiveJobDetail({
+  initialJob,
+  onJobChange,
+}: {
+  initialJob: ScrapedJob
+  onJobChange?: (job: ScrapedJob) => void
+}) {
+  const [job, dispatch] = useReducer(jobReducer, initialJob, cloneJob)
+  const [runId, setRunId] = useState<string | null>(initialJob.run_id ?? null)
+  const [isLive, setIsLive] = useState<boolean>(
+    Boolean(initialJob.run_id) || initialJob.status === "processing",
+  )
+  const [runError, setRunError] = useState<string | null>(null)
+
+  // Keep a ref to the parent callback so the SSE handler can call it without
+  // needing to be in the effect's dependency array.
+  const onJobChangeRef = useRef(onJobChange)
+  onJobChangeRef.current = onJobChange
+
+  // When the parent provides a new initialJob (e.g. navigating to a different
+  // job), reset all local state to match.
+  useEffect(() => {
+    dispatch({ kind: "reset", job: initialJob })
+    setRunId(initialJob.run_id ?? null)
+    setIsLive(Boolean(initialJob.run_id) || initialJob.status === "processing")
+  }, [initialJob])
+
+  // ---- SSE subscription ---------------------------------------------------
+  // `dispatch` is stable (React guarantee), so this effect only re-runs when
+  // `runId` changes — exactly what we want. No stale closures possible.
+  // -------------------------------------------------------------------------
+  useEffect(() => {
+    if (!runId) return
+
+    let cancelled = false
+    setIsLive(true)
+
+    const close = events.subscribeRun(runId, (event) => {
+      if (cancelled) return
+
+      // Let the reducer apply the event to the current state.
+      dispatch({ kind: "event", event })
+
+      // When the pipeline finishes, stop listening and fetch the final
+      // server-side state (which includes persisted fields the SSE events
+      // don't carry, like gmail_draft_id).
+      if (event.type === "pipeline_complete") {
+        setIsLive(false)
+        setRunId(null)
+        jobsApi
+          .get(initialJob.id)
+          .then((fresh) => {
+            dispatch({ kind: "server_refresh", job: fresh })
+            // Notify parent only after pipeline completion with the final
+            // server state. We don't notify on every SSE event to avoid an
+            // infinite parent→child→parent re-render loop.
+            onJobChangeRef.current?.(fresh)
+          })
+          .catch((err) => console.warn("[job detail] refresh failed", err))
+      }
+    })
+
     return () => {
       cancelled = true
       close()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId])
+  }, [runId, initialJob.id])
 
   const handleRun = useCallback(async () => {
     setRunError(null)
