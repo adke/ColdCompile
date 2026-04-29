@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 
 from backend.core.paths import CONTACTED_PATH
 
-from ..services.scheduler_service import _load_contacted
+from ..services.cycle_service import _load_contacted
 
 router = APIRouter()
 

@@ -123,10 +123,10 @@ def load() -> None:
         _state.models[ui_key] = override if override else seeded
 
     _state.runtime = {
-        "auto_start_scheduler": False,
         "resume_path": str(RESUME_PATH),
         **(settings.get("runtime") or {}),
     }
+    _state.runtime.pop("auto_start_scheduler", None)
 
     _apply_to_environ()
     logger.info(
@@ -166,15 +166,6 @@ def update_models(new_models: dict[str, Optional[str]]) -> None:
         _state.models[key] = value
     _apply_to_environ()
     _persist()
-
-
-def set_auto_start(value: bool) -> None:
-    _state.runtime["auto_start_scheduler"] = bool(value)
-    _persist()
-
-
-def should_auto_start() -> bool:
-    return bool(_state.runtime.get("auto_start_scheduler", False))
 
 
 def resume_path() -> Path:
@@ -236,5 +227,5 @@ def redacted() -> dict:
             "size_bytes": resume_path().stat().st_size if resume_path().exists() else 0,
         },
         "gmail": gmail_status(),
-        "runtime": {"auto_start_scheduler": should_auto_start()},
+        "runtime": {},
     }

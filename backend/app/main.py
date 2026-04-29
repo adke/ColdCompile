@@ -29,13 +29,13 @@ from .routers import (  # noqa: E402  (imports after env load)
     dashboard,
     events,
     jobs,
-    scheduler,
+    scraper,
     settings as settings_router,
 )
 from .services import settings_store  # noqa: E402
 from .services.bus import EventBus  # noqa: E402
 from .services.pipeline import PipelineService  # noqa: E402
-from .services.scheduler_service import SchedulerService  # noqa: E402
+from .services.cycle_service import CycleService  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -55,19 +55,19 @@ async def lifespan(app: FastAPI):
     bus = EventBus()
     bus.bind_loop(asyncio.get_running_loop())
     pipeline = PipelineService(bus)
-    scheduler_service = SchedulerService(bus, pipeline)
+    cycle_service = CycleService(bus, pipeline)
 
     app.state.bus = bus
     app.state.pipeline = pipeline
-    app.state.scheduler = scheduler_service
+    app.state.cycle_service = cycle_service
     app.state.started_at = datetime.now(timezone.utc).isoformat()
 
-    await scheduler_service.startup()
+    await cycle_service.startup()
     logger.info("ColdCompile backend ready on FastAPI lifespan")
     try:
         yield
     finally:
-        await scheduler_service.shutdown()
+        await cycle_service.shutdown()
 
 
 def create_app() -> FastAPI:
@@ -92,7 +92,7 @@ def create_app() -> FastAPI:
     app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
     app.include_router(contacts.router, prefix="/api/contacts", tags=["contacts"])
     app.include_router(csv_batch.router, prefix="/api/csv", tags=["csv"])
-    app.include_router(scheduler.router, prefix="/api/scheduler", tags=["scheduler"])
+    app.include_router(scraper.router, prefix="/api/scraper", tags=["scraper"])
     app.include_router(settings_router.router, prefix="/api/settings", tags=["settings"])
     app.include_router(dashboard.router, prefix="/api/dashboard", tags=["dashboard"])
     app.include_router(events.router, prefix="/api/events", tags=["events"])
@@ -100,12 +100,10 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     def health():
         gmail = settings_store.gmail_status()
-        scheduler_state = app.state.scheduler.state() if hasattr(app.state, "scheduler") else {"running": False}
         return {
             "ok": True,
             "version": "0.1.0",
             "gmail": "connected" if gmail["connected"] else ("credentials_uploaded" if gmail["credentials_uploaded"] else "missing"),
-            "scheduler": "running" if scheduler_state.get("running") else "stopped",
             "started_at": getattr(app.state, "started_at", None),
         }
 

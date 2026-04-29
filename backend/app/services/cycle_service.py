@@ -1,7 +1,7 @@
-"""In-process scheduler that drives scrape + pipeline cycles.
+"""In-process cycle service that drives scrape + pipeline cycles.
 
-Lives for the life of the FastAPI process. Use `start()` / `stop()` to control
-the recurring loop and `trigger()` to run one cycle immediately.
+Lives for the life of the FastAPI process. Use `trigger()` to run one cycle
+immediately.
 """
 
 from __future__ import annotations
@@ -9,8 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 
 from pypdf import PdfReader
@@ -38,7 +37,7 @@ def _load_contacted() -> dict:
     try:
         return json.loads(CONTACTED_PATH.read_text())
     except (json.JSONDecodeError, OSError) as e:
-        logger.warning("[scheduler] Failed to read contacted.json: %s", e)
+        logger.warning("[cycle] Failed to read contacted.json: %s", e)
         return {}
 
 
@@ -49,17 +48,11 @@ def _save_contacted(contacted: dict) -> None:
     tmp.replace(CONTACTED_PATH)
 
 
-class SchedulerService:
-    HEARTBEAT_SECONDS = 5
-
+class CycleService:
     def __init__(self, bus: EventBus, pipeline_service: PipelineService) -> None:
         self.bus = bus
         self.pipeline = pipeline_service
-        self._running = False
         self._cycle_task: Optional[asyncio.Task] = None
-        self._loop_task: Optional[asyncio.Task] = None
-        self._heartbeat_task: Optional[asyncio.Task] = None
-        self._next_run_at: Optional[datetime] = None
         self._last_cycle_at: Optional[datetime] = None
         self._last_cycle_stats: Optional[dict] = None
         self._current_cycle = 0
@@ -76,47 +69,18 @@ class SchedulerService:
                 self._last_cycle_at = datetime.fromisoformat(self._last_cycle_stats["timestamp"])
             except ValueError:
                 self._last_cycle_at = None
-        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
-        if settings_store.should_auto_start():
-            await self.start()
+        await asyncio.to_thread(self._load_resume_text)
 
     async def shutdown(self) -> None:
-        await self.stop()
-        if self._heartbeat_task:
-            self._heartbeat_task.cancel()
+        if self._cycle_task and not self._cycle_task.done():
+            self._cycle_task.cancel()
             try:
-                await self._heartbeat_task
+                await self._cycle_task
             except asyncio.CancelledError:
                 pass
-            self._heartbeat_task = None
-
-    async def start(self) -> bool:
-        if self._running:
-            return False
-        self._running = True
-        self._loop_task = asyncio.create_task(self._loop())
-        self._publish_state()
-        logger.info("[scheduler] started")
-        return True
-
-    async def stop(self) -> bool:
-        if not self._running and self._loop_task is None:
-            return False
-        self._running = False
-        self._next_run_at = None
-        if self._loop_task:
-            self._loop_task.cancel()
-            try:
-                await self._loop_task
-            except asyncio.CancelledError:
-                pass
-            self._loop_task = None
-        self._publish_state()
-        logger.info("[scheduler] stopped")
-        return True
 
     async def trigger(self) -> dict:
-        """Run a single cycle right now, regardless of schedule state."""
+        """Run a single cycle right now."""
         if self._cycle_task and not self._cycle_task.done():
             raise RuntimeError("a cycle is already running")
         self._cycle_task = asyncio.create_task(self._run_cycle(manual=True))
@@ -124,13 +88,7 @@ class SchedulerService:
 
     # ---- Public queries -----------------------------------------------------
     def state(self) -> dict:
-        seconds = None
-        if self._next_run_at:
-            delta = (self._next_run_at - _now()).total_seconds()
-            seconds = max(0, int(delta))
         return {
-            "running": self._running,
-            "secondsUntilNextRun": seconds,
             "lastCycleAt": self._last_cycle_at.isoformat() if self._last_cycle_at else None,
             "lastCycle": self._last_cycle_stats,
             "currentCycle": self._current_cycle,
@@ -141,46 +99,13 @@ class SchedulerService:
         self._resume_loaded_from = None
 
     # ---- Internals ----------------------------------------------------------
-    async def _heartbeat_loop(self) -> None:
-        try:
-            while True:
-                self._publish_state()
-                await asyncio.sleep(self.HEARTBEAT_SECONDS)
-        except asyncio.CancelledError:
-            return
-
-    def _publish_state(self) -> None:
-        event = {"type": "scheduler_heartbeat", **self.state()}
-        self.bus.publish(GLOBAL_TOPIC, event)
-
-    async def _loop(self) -> None:
-        try:
-            while self._running:
-                try:
-                    await self._run_cycle(manual=False)
-                except Exception as e:
-                    logger.exception("[scheduler] cycle crashed: %s", e)
-                if not self._running:
-                    break
-                interval_minutes = int(SCRAPER_CONFIG.get("interval_minutes", 30))
-                interval_sec = max(1, interval_minutes * 60)
-                self._next_run_at = _now() + timedelta(seconds=interval_sec)
-                self._publish_state()
-                deadline = time.monotonic() + interval_sec
-                while self._running and time.monotonic() < deadline:
-                    await asyncio.sleep(1)
-        except asyncio.CancelledError:
-            return
-        finally:
-            self._next_run_at = None
-
     def _load_resume_text(self) -> str:
         resume_path = settings_store.resume_path()
         path_str = str(resume_path)
         if self._resume_text and self._resume_loaded_from == path_str:
             return self._resume_text
         if not resume_path.exists():
-            logger.warning("[scheduler] Resume PDF not found at %s", resume_path)
+            logger.warning("[cycle] Resume PDF not found at %s", resume_path)
             self._resume_text = ""
             self._resume_loaded_from = path_str
             return ""
@@ -206,7 +131,7 @@ class SchedulerService:
         max_per_cycle = int(SCRAPER_CONFIG.get("max_jobs_per_cycle", 10))
         capped_jobs = raw_jobs[:max_per_cycle]
         logger.info(
-            "[scheduler] Scraped %d raw jobs, capping to %d for this cycle",
+            "[cycle] Scraped %d raw jobs, capping to %d for this cycle",
             len(raw_jobs), len(capped_jobs),
         )
         new_jobs: list[dict] = await asyncio.to_thread(add_jobs, capped_jobs)
@@ -227,7 +152,7 @@ class SchedulerService:
         }
 
         target_role = SCRAPER_CONFIG.get("target_role", "University Recruiter")
-        trigger = "manual" if manual else "scheduler"
+        trigger = "manual" if manual else "scraper"
 
         for job in new_jobs:
             prev_emails = [c.get("email") for c in contacted.get(job["company"], []) if c.get("email")]
@@ -256,7 +181,7 @@ class SchedulerService:
                     contacted=contacted,
                 )
             except Exception as e:
-                logger.exception("[scheduler] pipeline error on %s: %s", job.get("company"), e)
+                logger.exception("[cycle] pipeline error on %s: %s", job.get("company"), e)
                 stats["failed"] += 1
                 continue
 
@@ -271,8 +196,6 @@ class SchedulerService:
                 stats["failed"] += 1
 
             await asyncio.to_thread(_save_contacted, contacted)
-            if not self._running and not manual:
-                break
 
         stored = cycles_store.record({**stats, "timestamp": started_at.isoformat()})
         self._last_cycle_at = started_at
@@ -284,5 +207,4 @@ class SchedulerService:
             "stats": stored,
             "manual": manual,
         })
-        self._publish_state()
         return stored

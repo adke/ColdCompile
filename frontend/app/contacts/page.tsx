@@ -177,7 +177,7 @@ function ContactsBody() {
           {grouped.length === 0 && !loading ? (
             <div className="rounded-xl border border-dashed border-border bg-card py-16 text-center text-sm text-muted-foreground">
               {total === 0
-                ? "No contacts yet. Run a scheduler cycle or CSV batch to populate."
+                ? "No contacts yet. Run a scrape cycle or CSV batch to populate."
                 : "No contacts match your search."}
             </div>
           ) : null}

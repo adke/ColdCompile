@@ -1,8 +1,8 @@
-"""Async pub/sub hub for pipeline + scheduler events.
+"""Async pub/sub hub for pipeline events.
 
 Two types of topics:
 
-- `global`  - scheduler heartbeats, cycle lifecycle, job created/updated.
+- `global`  - cycle lifecycle, job created/updated.
 - `run:<id>` - per-pipeline-run lifecycle (`node_start`, `node_complete`, ...).
 
 The bus is designed to be safe to `publish` from background threads via

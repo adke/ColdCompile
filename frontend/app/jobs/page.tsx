@@ -98,12 +98,12 @@ function JobsBody() {
       <PageHeader
         eyebrow={
           <span className="flex items-center gap-2">
-            <TriggerBadge trigger="scheduler" />
+            <TriggerBadge trigger="scraper" />
             <span>Scrape results</span>
           </span>
         }
         title="Jobs"
-        description="Every job the scheduler has ever seen — CSV batch runs do not appear here because they never write to scraped_jobs.json. Only rows marked “new” on first sighting run the full pipeline."
+        description="Every job the scraper has ever seen — CSV batch runs do not appear here because they never write to scraped_jobs.json. Only rows marked “new” on first sighting run the full pipeline."
         actions={
           <Button variant="outline" size="sm" onClick={load} disabled={loading}>
             <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -209,7 +209,7 @@ function JobsBody() {
                     <span className="font-mono text-[11px] capitalize text-muted-foreground">
                       {job.source}
                     </span>
-                    <TriggerBadge trigger="scheduler" compact />
+                    <TriggerBadge trigger="scraper" compact />
                   </div>
 
                   <div>

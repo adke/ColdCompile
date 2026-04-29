@@ -70,7 +70,7 @@ export interface NodeResult {
   note?: string
 }
 
-export type TriggerSource = "scheduler" | "csv"
+export type TriggerSource = "scraper" | "csv"
 
 export interface ContactedEntry {
   name: string
@@ -79,7 +79,7 @@ export interface ContactedEntry {
   source: LeadSource
   date: string
   status?: "bounced" | "sent" | "drafted"
-  // Scheduler cycle vs manual CSV batch. Set by the backend when the
+  // Scraper cycle vs manual CSV batch. Set by the backend when the
   // pipeline writes the row to contacted.json.
   trigger?: TriggerSource
 }

@@ -11,12 +11,12 @@ export function TriggerBadge({
   className?: string
   compact?: boolean
 }) {
-  const isScheduler = trigger === "scheduler"
-  const Icon = isScheduler ? CalendarClock : FileSpreadsheet
-  const label = isScheduler ? "Scheduler" : "CSV batch"
-  const tone = isScheduler
-    ? "border-info/30 bg-info/10 text-info"
-    : "border-warning/30 bg-warning/10 text-warning"
+  const isCsv = trigger === "csv"
+  const Icon = isCsv ? FileSpreadsheet : CalendarClock
+  const label = isCsv ? "CSV batch" : "Scraper"
+  const tone = isCsv
+    ? "border-warning/30 bg-warning/10 text-warning"
+    : "border-info/30 bg-info/10 text-info"
 
   return (
     <span
@@ -27,9 +27,9 @@ export function TriggerBadge({
         className,
       )}
       title={
-        isScheduler
-          ? "Auto job scraper"
-          : "Manual CSV batch"
+        isCsv
+          ? "Manual CSV batch"
+          : "Job scraper"
       }
     >
       <Icon className={compact ? "size-2.5" : "size-3"} aria-hidden />

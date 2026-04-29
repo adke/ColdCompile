@@ -75,20 +75,20 @@ export interface JobSummaryResp {
   failed: number
 }
 
-export interface SchedulerStateResp {
-  running: boolean
-  secondsUntilNextRun: number | null
+export interface CycleRunResp {
+  cycle?: number
+  scraped?: number
+  new?: number
+  drafted?: number
+  no_lead?: number
+  bounced?: number
+  failed?: number
+  timestamp?: string
+}
+
+export interface CycleStateResp {
   lastCycleAt: string | null
-  lastCycle: {
-    cycle?: number
-    scraped?: number
-    new?: number
-    drafted?: number
-    no_lead?: number
-    bounced?: number
-    failed?: number
-    timestamp?: string
-  } | null
+  lastCycle: CycleRunResp | null
   currentCycle?: number
 }
 
@@ -113,7 +113,8 @@ export interface CycleStatsResp {
 export interface DashboardSummaryResp {
   runStats: RunStats
   jobSummary: JobSummaryResp
-  schedulerState: SchedulerStateResp
+  lastCycle: CycleRunResp | null
+  currentCycle?: number | null
   scraperConfig: ScraperConfig
   lastCsvRun: LastCsvRunResp | null
   cycleTimeline: CycleStatsResp[]
@@ -172,20 +173,17 @@ export const csv = {
   state: () => request<LastCsvRunResp | null>("/api/csv/state"),
 }
 
-// ---------- Scheduler -------------------------------------------------------
+// ---------- Scraper ---------------------------------------------------------
 
-export const scheduler = {
-  state: () => request<SchedulerStateResp>("/api/scheduler/state"),
-  config: () => request<ScraperConfig>("/api/scheduler/config"),
+export const scraper = {
+  config: () => request<ScraperConfig>("/api/scraper/config"),
   saveConfig: (config: ScraperConfig) =>
-    request<ScraperConfig>("/api/scheduler/config", {
+    request<ScraperConfig>("/api/scraper/config", {
       method: "PUT",
       json: config,
     }),
-  start: () => request<SchedulerStateResp>("/api/scheduler/start", { method: "POST" }),
-  stop: () => request<SchedulerStateResp>("/api/scheduler/stop", { method: "POST" }),
   trigger: () =>
-    request<SchedulerStateResp>("/api/scheduler/trigger", { method: "POST" }),
+    request<CycleStateResp>("/api/scraper/trigger", { method: "POST" }),
 }
 
 // ---------- Settings --------------------------------------------------------
@@ -200,7 +198,7 @@ export interface SettingsResp {
   models: { ollama?: string; openrouter_email?: string } & Record<string, string>
   resume: { filename?: string; exists: boolean; size_bytes: number }
   gmail: { credentials_uploaded: boolean; connected: boolean }
-  runtime: { auto_start_scheduler: boolean } & Record<string, unknown>
+  runtime: Record<string, unknown>
 }
 
 export const settings = {
@@ -269,19 +267,11 @@ export type PipelineEvent =
 
 export type GlobalEvent =
   | PipelineEvent
-  | {
-      type: "scheduler_heartbeat"
-      running: boolean
-      secondsUntilNextRun: number | null
-      lastCycleAt: string | null
-      lastCycle: SchedulerStateResp["lastCycle"]
-      currentCycle?: number
-    }
   | { type: "cycle_start"; cycle: number; started_at: string; manual: boolean }
   | {
       type: "cycle_complete"
       cycle: number
-      stats: SchedulerStateResp["lastCycle"]
+      stats: CycleRunResp
       manual: boolean
     }
   | { type: "job_created"; job: ScrapedJob }

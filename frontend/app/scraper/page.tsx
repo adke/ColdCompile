@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { Info, Pause, Play, Plus, Save, X } from "lucide-react"
+import { Info, Plus, Save, X } from "lucide-react"
 
 import { AppShell } from "@/components/app-shell"
 import { PageHeader } from "@/components/page-header"
@@ -9,8 +9,7 @@ import { TriggerBadge } from "@/components/trigger-badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { ApiError, scheduler as schedulerApi } from "@/lib/api"
-import { useGlobalEvents } from "@/lib/events-context"
+import { ApiError, scraper as scraperApi } from "@/lib/api"
 import type { ScraperConfig } from "@/lib/types"
 
 const AVAILABLE_SITES = [
@@ -21,20 +20,18 @@ const AVAILABLE_SITES = [
   "google",
 ] as const
 
-export default function SchedulerPage() {
+export default function ScraperPage() {
   return (
     <AppShell>
-      <SchedulerBody />
+      <ScraperBody />
     </AppShell>
   )
 }
 
-function SchedulerBody() {
-  const { schedulerState, reloadSchedulerState } = useGlobalEvents()
+function ScraperBody() {
   const [cfg, setCfg] = useState<ScraperConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null)
   const [newQuery, setNewQuery] = useState("")
   const [newPositive, setNewPositive] = useState("")
@@ -44,7 +41,7 @@ function SchedulerBody() {
     let cancelled = false
     ;(async () => {
       try {
-        const config = await schedulerApi.config()
+        const config = await scraperApi.config()
         if (!cancelled) {
           setCfg(config)
         }
@@ -64,34 +61,12 @@ function SchedulerBody() {
     }
   }, [])
 
-  const running = Boolean(schedulerState?.running)
-
-  const onToggleRun = useCallback(async () => {
-    setBusy(true)
-    setNotice(null)
-    try {
-      if (running) {
-        await schedulerApi.stop()
-      } else {
-        await schedulerApi.start()
-      }
-      await reloadSchedulerState()
-    } catch (err) {
-      setNotice({
-        kind: "error",
-        text: err instanceof ApiError ? err.message : "Scheduler control failed",
-      })
-    } finally {
-      setBusy(false)
-    }
-  }, [running, reloadSchedulerState])
-
   const onSave = useCallback(async () => {
     if (!cfg) return
     setSaving(true)
     setNotice(null)
     try {
-      const saved = await schedulerApi.saveConfig(cfg)
+      const saved = await scraperApi.saveConfig(cfg)
       setCfg(saved)
       setNotice({ kind: "ok", text: "Scraper config saved." })
     } catch (err) {
@@ -129,34 +104,16 @@ function SchedulerBody() {
       <PageHeader
         eyebrow={
           <span className="flex items-center gap-2">
-            <TriggerBadge trigger="scheduler" />
-            <span>Automation</span>
+            <TriggerBadge trigger="scraper" />
+            <span>Configuration</span>
           </span>
         }
-        title="Job scraping scheduler"
-        description="Tune how the automatic scraper discovers new jobs. All knobs here map directly to SCRAPER_CONFIG in scraper_config.py. These settings do NOT affect CSV batch runs — those always process every row verbatim."
+        title="Scraper Config"
+        description="Tune how the on-demand scraper discovers new jobs. All knobs here map directly to SCRAPER_CONFIG in scraper_config.py. These settings do NOT affect CSV batch runs — those always process every row verbatim."
         actions={
-          <>
-            <Button
-              variant={running ? "outline" : "default"}
-              size="sm"
-              onClick={onToggleRun}
-              disabled={busy}
-            >
-              {running ? (
-                <>
-                  <Pause className="size-3.5" /> Pause
-                </>
-              ) : (
-                <>
-                  <Play className="size-3.5" /> Resume
-                </>
-              )}
-            </Button>
-            <Button size="sm" onClick={onSave} disabled={saving}>
-              <Save className="size-3.5" /> {saving ? "Saving" : "Save config"}
-            </Button>
-          </>
+          <Button size="sm" onClick={onSave} disabled={saving}>
+            <Save className="size-3.5" /> {saving ? "Saving" : "Save config"}
+          </Button>
         }
       />
 
@@ -177,9 +134,8 @@ function SchedulerBody() {
           <Info className="mt-0.5 size-3.5 shrink-0" />
           <p>
             <span className="text-foreground">Scope:</span> this page configures the{" "}
-            <strong className="text-info">automatic scraper</strong> only. CSV batch runs
-            bypass the scheduler entirely — they process every row you upload, even if the
-            scraper is paused. Manage batches on the{" "}
+            <strong className="text-info">job scraper</strong> only. CSV batch runs
+            process every row you upload and are managed on the{" "}
             <a href="/csv" className="text-warning hover:underline">
               CSV Run
             </a>{" "}
@@ -189,7 +145,7 @@ function SchedulerBody() {
 
         <div className="grid gap-6 lg:grid-cols-3">
           <Section title="Timing" description="When and how much the scraper pulls.">
-            <Field label="Interval (minutes)" hint="How often the scheduler wakes up.">
+            <Field label="Interval (minutes)" hint="Stored with the scraper config.">
               <Input
                 type="number"
                 min={1}

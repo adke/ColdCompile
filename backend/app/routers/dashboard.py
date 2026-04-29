@@ -8,7 +8,7 @@ from backend.core import scraper_config as scraper_cfg
 from backend.core.cache import run_stats
 from backend.core.job_store import get_recent_jobs, get_summary
 
-from ..deps import get_pipeline, get_scheduler
+from ..deps import get_pipeline
 from ..schemas import (
     CycleStats,
     DashboardSummary,
@@ -16,11 +16,10 @@ from ..schemas import (
     RunStatsModel,
     ScraperConfigModel,
     ScrapedJob,
-    SchedulerState,
 )
 from ..services import cycles_store
 from ..services.pipeline import PipelineService
-from ..services.scheduler_service import SchedulerService, _load_contacted
+from ..services.cycle_service import _load_contacted
 
 router = APIRouter()
 
@@ -38,7 +37,6 @@ def _flat_recent_contacts(limit: int = 8) -> list[dict]:
 @router.get("/summary", response_model=DashboardSummary)
 def dashboard_summary(
     request: Request,
-    scheduler: SchedulerService = Depends(get_scheduler),
     pipeline: PipelineService = Depends(get_pipeline),
 ):
     recent_jobs_raw = get_recent_jobs(limit=10)
@@ -62,7 +60,8 @@ def dashboard_summary(
     return DashboardSummary(
         runStats=RunStatsModel(**{k: int(v) for k, v in run_stats.items()}),
         jobSummary=JobSummary(**get_summary()),
-        schedulerState=SchedulerState(**scheduler.state()),
+        lastCycle=cycles_store.last(),
+        currentCycle=len(cycles_store.recent(limit=1_000)),
         scraperConfig=ScraperConfigModel(**scraper_cfg.get_full_config()),
         lastCsvRun=getattr(request.app.state, "last_csv_run", None),
         cycleTimeline=timeline,

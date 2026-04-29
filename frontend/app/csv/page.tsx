@@ -148,7 +148,7 @@ function CsvRunBody() {
           </span>
         }
         title="CSV batch run"
-        description="Upload a CSV of target companies to invoke the same 7-node pipeline on each row — on demand, independent of the scheduler. CSV runs never write to scraped_jobs.json; only the resulting drafts land in contacted.json."
+        description="Upload a CSV of target companies to invoke the same 7-node pipeline on each row. CSV runs never write to scraped_jobs.json; only the resulting drafts land in contacted.json."
         actions={
           <>
             <Button variant="outline" size="sm" onClick={downloadSample}>

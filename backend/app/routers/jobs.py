@@ -17,7 +17,7 @@ from ..deps import get_pipeline
 from ..schemas import JobStatus, RunAccepted, ScrapedJob
 from ..services import settings_store
 from ..services.pipeline import PipelineService
-from ..services.scheduler_service import _load_contacted, _save_contacted
+from ..services.cycle_service import _load_contacted, _save_contacted
 
 logger = logging.getLogger(__name__)
 

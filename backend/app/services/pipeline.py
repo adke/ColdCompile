@@ -2,7 +2,7 @@
 
 `PipelineService.run()` executes the traced graph in a worker thread, emits
 start/complete events per node via the EventBus, then writes the final result
-back into the job store (for scheduler / manual re-runs) and `contacted.json`
+back into the job store (for scraper / manual re-runs) and `contacted.json`
 (when a draft was created).
 """
 

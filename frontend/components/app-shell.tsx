@@ -13,16 +13,15 @@ import {
   Zap,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { Countdown } from "@/components/countdown"
 import { ThemeToggle } from "@/components/theme-toggle"
-import { GlobalEventsProvider, useGlobalEvents } from "@/lib/events-context"
+import { GlobalEventsProvider } from "@/lib/events-context"
 
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/jobs", label: "Jobs", icon: Briefcase },
   { href: "/contacts", label: "Contacts", icon: UsersRound },
   { href: "/csv", label: "CSV Run", icon: FileSpreadsheet },
-  { href: "/scheduler", label: "Scheduler", icon: CalendarClock },
+  { href: "/scraper", label: "Scraper", icon: CalendarClock },
   { href: "/settings", label: "Settings", icon: Settings },
 ]
 
@@ -36,9 +35,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
 function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const { schedulerState } = useGlobalEvents()
-  const running = Boolean(schedulerState?.running)
-  const seconds = schedulerState?.secondsUntilNextRun ?? null
 
   return (
     <div className="flex min-h-screen">
@@ -114,39 +110,16 @@ function Shell({ children }: { children: React.ReactNode }) {
             >
               <span className="relative flex size-2">
                 <span
-                  className={cn(
-                    "absolute inline-flex size-full rounded-full",
-                    running
-                      ? "animate-pulse-glow bg-primary"
-                      : "bg-muted-foreground/40",
-                  )}
+                  className="absolute inline-flex size-full rounded-full bg-primary/70"
                 />
                 <span
-                  className={cn(
-                    "relative inline-flex size-2 rounded-full",
-                    running ? "bg-primary" : "bg-muted-foreground/60",
-                  )}
+                  className="relative inline-flex size-2 rounded-full bg-primary"
                 />
               </span>
-              <span>{running ? "Scraper active" : "Scraper paused"}</span>
+              <span>Scraper ready</span>
             </div>
             <p className="mt-2 text-[13px] text-muted-foreground">
-              {running ? (
-                seconds === null || seconds === undefined ? (
-                  <span>scheduling…</span>
-                ) : (
-                  <>
-                    Next run in{" "}
-                    <Countdown
-                      secondsRemaining={seconds}
-                      className="font-mono font-medium text-primary"
-                      paused={!running}
-                    />
-                  </>
-                )
-              ) : (
-                <span>Tap Scheduler to resume.</span>
-              )}
+              Run scrape cycles manually from the dashboard.
             </p>
           </div>
 

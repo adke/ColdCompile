@@ -6,7 +6,7 @@ from fastapi import Request
 
 from .services.bus import EventBus
 from .services.pipeline import PipelineService
-from .services.scheduler_service import SchedulerService
+from .services.cycle_service import CycleService
 
 
 def get_bus(request: Request) -> EventBus:
@@ -17,5 +17,5 @@ def get_pipeline(request: Request) -> PipelineService:
     return request.app.state.pipeline
 
 
-def get_scheduler(request: Request) -> SchedulerService:
-    return request.app.state.scheduler
+def get_cycle_service(request: Request) -> CycleService:
+    return request.app.state.cycle_service

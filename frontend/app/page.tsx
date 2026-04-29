@@ -13,7 +13,6 @@ import {
   Gauge,
   Database,
   Clock,
-  CalendarClock,
   FileSpreadsheet,
   Info,
   RefreshCw,
@@ -24,15 +23,14 @@ import { PageHeader } from "@/components/page-header"
 import { StatTile } from "@/components/stat-tile"
 import { StatusBadge } from "@/components/status-badge"
 import { TriggerBadge } from "@/components/trigger-badge"
-import { Countdown } from "@/components/countdown"
 import { Button } from "@/components/ui/button"
 import {
   type DashboardSummaryResp,
   ApiError,
   dashboard,
-  scheduler,
+  scraper,
 } from "@/lib/api"
-import { useGlobalEvents, useGlobalEventListener } from "@/lib/events-context"
+import { useGlobalEventListener } from "@/lib/events-context"
 import type { ScrapedJob } from "@/lib/types"
 
 const API_BUDGETS = {
@@ -84,12 +82,10 @@ function DashboardBody() {
     [reload],
   )
 
-  const { schedulerState } = useGlobalEvents()
-
   const handleTrigger = useCallback(async () => {
     setTriggering(true)
     try {
-      await scheduler.trigger()
+      await scraper.trigger()
     } catch (err) {
       if (err instanceof ApiError) {
         alert(err.message)
@@ -107,7 +103,6 @@ function DashboardBody() {
     return <LoadingBanner />
   }
 
-  const scheduleNow = schedulerState ?? data.schedulerState
   const counts = computeCounts(data)
   const recent = [...data.recentJobs]
     .sort((a, b) => (b.scraped_at ?? "").localeCompare(a.scraped_at ?? ""))
@@ -122,7 +117,7 @@ function DashboardBody() {
       <PageHeader
         eyebrow="Overview"
         title="Dashboard"
-        description={`Two independent ways to invoke the pipeline: the auto job scraper (every ${data.scraperConfig.interval_minutes}m across ${data.scraperConfig.sites.length} sources) and manual CSV batches.`}
+        description={`Two independent ways to invoke the pipeline: on-demand job scraper cycles across ${data.scraperConfig.sites.length} sources and manual CSV batches.`}
         actions={
           <>
             <Button asChild variant="outline" size="sm">
@@ -140,7 +135,6 @@ function DashboardBody() {
 
       <div className="flex flex-col gap-6 px-6 py-6 md:px-10 md:py-8">
         <section aria-label="Run status" className="grid gap-4 lg:grid-cols-2">
-          <SchedulerStatusCard state={scheduleNow} scraperConfig={data.scraperConfig} />
           <CsvStatusCard state={data.lastCsvRun} />
         </section>
 
@@ -157,7 +151,7 @@ function DashboardBody() {
             <StatTile
               icon={<Briefcase className="size-4 text-info" />}
               label="Jobs in store"
-              scope="All-time · scheduler"
+              scope="All-time · scraper"
               scopeTooltip="Lifetime count of every job ever written to scraped_jobs.json. CSV batch runs never touch the job store."
               value={counts.jobsInStore}
               hint={`${counts.newInStore} awaiting first pipeline run · ${counts.processingInStore} currently processing`}
@@ -167,11 +161,11 @@ function DashboardBody() {
               icon={<Send className="size-4 text-success" />}
               label="Drafts created"
               scope="All-time · both triggers"
-              scopeTooltip="Total successful Gmail drafts ever produced, summed across every scheduler cycle and every CSV batch."
+              scopeTooltip="Total successful Gmail drafts ever produced, summed across every scraper cycle and every CSV batch."
               value={counts.totalDrafts}
               hint={
                 <>
-                  <span className="text-info">{counts.schedulerDrafts} scheduler</span>
+                  <span className="text-info">{counts.scraperDrafts} scraper</span>
                   <span className="text-muted-foreground"> · </span>
                   <span className="text-warning">{counts.csvDrafts} CSV</span>
                 </>
@@ -181,8 +175,8 @@ function DashboardBody() {
             <StatTile
               icon={<CircleSlash className="size-4 text-warning" />}
               label="Contacts skipped"
-              scope="All-time · scheduler"
-              scopeTooltip="Lifetime count of scheduler jobs the pipeline abandoned because no lead was found or the only candidate email bounced verification."
+              scope="All-time · scraper"
+              scopeTooltip="Lifetime count of scraper jobs the pipeline abandoned because no lead was found or the only candidate email bounced verification."
               value={counts.skipped}
               hint="No lead found or email bounced verification"
               accent="warning"
@@ -211,14 +205,14 @@ function DashboardBody() {
                     className="text-sm font-semibold text-foreground"
                     style={{ letterSpacing: "-0.01em" }}
                   >
-                    Jobs per scheduler cycle
+                    Jobs per scraper cycle
                   </h2>
                   <span className="rounded-md bg-info/10 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-info">
-                    Scheduler only
+                    Scraper only
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Scraped vs. new vs. drafted across the most recent scheduler cycles. CSV batch runs aren&apos;t included — see the CSV panel above.
+                  Scraped vs. new vs. drafted across the most recent scraper cycles. CSV batch runs aren&apos;t included — see the CSV panel above.
                 </p>
               </div>
               <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
@@ -298,10 +292,10 @@ function DashboardBody() {
                   className="text-sm font-semibold text-foreground"
                   style={{ letterSpacing: "-0.01em" }}
                 >
-                  Recent scheduler jobs
+                  Recent scraper jobs
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  Scraped by the scheduler. CSV batch contacts show up on the right.
+                  Scraped by the on-demand scraper. CSV batch contacts show up on the right.
                 </p>
               </div>
               <Button asChild variant="ghost" size="sm">
@@ -419,114 +413,26 @@ function DashboardBody() {
 function computeCounts(data: DashboardSummaryResp) {
   const contacts = data.recentContacts
   const bounced = contacts.filter((c) => c.status === "bounced").length
-  const schedulerDrafts = contacts.filter(
-    (c) => c.trigger === "scheduler" && c.status !== "bounced",
+  const scraperDrafts = contacts.filter(
+    (c) => c.trigger !== "csv" && c.status !== "bounced",
   ).length
   const csvDrafts = contacts.filter(
     (c) => c.trigger === "csv" && c.status !== "bounced",
   ).length
-  const totalDrafts = data.jobSummary.drafted || schedulerDrafts + csvDrafts
+  const totalDrafts = data.jobSummary.drafted || scraperDrafts + csvDrafts
 
   return {
     jobsInStore: data.jobSummary.total,
     newInStore: data.jobSummary.new,
     processingInStore: data.jobSummary.processing,
     totalDrafts,
-    schedulerDrafts,
+    scraperDrafts,
     csvDrafts,
     skipped: data.jobSummary.skipped,
     failed: data.jobSummary.failed,
     bouncedEmails: bounced,
     totalContacts: contacts.length,
   }
-}
-
-function SchedulerStatusCard({
-  state,
-  scraperConfig,
-}: {
-  state: DashboardSummaryResp["schedulerState"]
-  scraperConfig: DashboardSummaryResp["scraperConfig"]
-}) {
-  const running = Boolean(state.running)
-  const last = state.lastCycle ?? {}
-  return (
-    <div className="stripe-card relative overflow-hidden p-5 stagger-reveal">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <CalendarClock className="size-5 magnetic-icon" strokeWidth={1.75} />
-          </div>
-          <div>
-            <p className="font-semibold text-foreground" style={{ letterSpacing: "-0.01em" }}>
-              Job Scraper
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Auto · every {scraperConfig.interval_minutes}m
-            </p>
-          </div>
-        </div>
-        <span
-          className={
-            "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold " +
-            (running
-              ? "bg-primary/10 text-primary"
-              : "bg-muted text-muted-foreground")
-          }
-        >
-          <span className="relative flex size-2">
-            <span
-              className={
-                "absolute inline-flex size-full rounded-full " +
-                (running ? "animate-pulse-glow bg-primary" : "bg-muted-foreground/50")
-              }
-            />
-            <span
-              className={
-                "relative inline-flex size-2 rounded-full " +
-                (running ? "bg-primary" : "bg-muted-foreground/60")
-              }
-            />
-          </span>
-          {running ? "Active" : "Paused"}
-        </span>
-      </div>
-
-      <div className="mt-5">
-        <p className="stripe-caption">Next run in</p>
-        <Countdown
-          secondsRemaining={state.secondsUntilNextRun ?? 0}
-          className="mt-1 text-3xl font-bold text-primary"
-          paused={!running}
-          style={{ letterSpacing: "-0.02em" }}
-        />
-      </div>
-
-      <div className="mt-5 grid grid-cols-3 gap-3 border-t border-border pt-4">
-        <Stat label="Last cycle" value={state.lastCycleAt ? formatTimestamp(state.lastCycleAt) : "—"} />
-        <Stat
-          label="New jobs"
-          value={
-            <span className="text-info font-semibold">{last.new ?? 0}</span>
-          }
-        />
-        <Stat
-          label="Drafted"
-          value={
-            <span className="text-success font-semibold">{last.drafted ?? 0}</span>
-          }
-        />
-      </div>
-
-      <Link
-        href="/scheduler"
-        className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-primary transition-all hover:gap-2"
-        style={{ transitionTimingFunction: "cubic-bezier(0.16, 1, 0.3, 1)" }}
-      >
-        Configure <ArrowRight className="size-3" />
-      </Link>
-    </div>
-  )
 }
 
 function CsvStatusCard({
@@ -676,7 +582,7 @@ function RecentRow({ job }: { job: ScrapedJob }) {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-3">
-          <TriggerBadge trigger="scheduler" compact />
+          <TriggerBadge trigger="scraper" compact />
           <StatusBadge status={job.status} />
         </div>
       </Link>

@@ -119,14 +119,6 @@ class CycleStats(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
-class SchedulerState(BaseModel):
-    running: bool
-    secondsUntilNextRun: Optional[int] = None
-    lastCycleAt: Optional[str] = None
-    lastCycle: Optional[dict] = None
-    currentCycle: Optional[int] = None
-
-
 class LastCsvRun(BaseModel):
     batch_id: Optional[str] = None
     started_at: Optional[str] = None
@@ -140,7 +132,8 @@ class LastCsvRun(BaseModel):
 class DashboardSummary(BaseModel):
     runStats: RunStatsModel
     jobSummary: JobSummary
-    schedulerState: SchedulerState
+    lastCycle: Optional[dict] = None
+    currentCycle: Optional[int] = None
     scraperConfig: ScraperConfigModel
     lastCsvRun: Optional[LastCsvRun] = None
     cycleTimeline: list[CycleStats]

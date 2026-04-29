@@ -6,10 +6,10 @@ import logging
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
-from ..deps import get_scheduler
+from ..deps import get_cycle_service
 from ..schemas import SettingsResponse, UpdateKeysRequest, UpdateModelsRequest
 from ..services import settings_store
-from ..services.scheduler_service import SchedulerService
+from ..services.cycle_service import CycleService
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ def put_models(payload: UpdateModelsRequest):
 @router.post("/resume", response_model=SettingsResponse)
 async def upload_resume(
     file: UploadFile = File(...),
-    scheduler: SchedulerService = Depends(get_scheduler),
+    cycle_service: CycleService = Depends(get_cycle_service),
 ):
     if not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="resume must be a .pdf file")
@@ -44,7 +44,7 @@ async def upload_resume(
     if not data:
         raise HTTPException(status_code=400, detail="empty file")
     settings_store.save_resume(data, filename=file.filename or "resume.pdf")
-    scheduler.reload_resume()
+    cycle_service.reload_resume()
     return settings_store.redacted()
 
 
