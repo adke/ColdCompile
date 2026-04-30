@@ -11,13 +11,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
+
+# Allow `uvicorn app.main:app` from `backend/` (repo root must be on sys.path for `backend.*`).
+_repo_root = Path(__file__).resolve().parents[2]
+if str(_repo_root) not in sys.path:
+    sys.path.insert(0, str(_repo_root))
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.core import scraper_config
 from backend.core.paths import ENV_PATH, ensure_dirs
 
 # Load .env first so anything reading os.environ at import time sees values.
@@ -50,6 +58,7 @@ logging.basicConfig(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_dirs()
+    scraper_config.load_from_disk()
     settings_store.load()
 
     bus = EventBus()

@@ -18,6 +18,14 @@ import type {
 
 const BASE = process.env.NEXT_PUBLIC_API_BASE ?? ""
 
+// EventSource (SSE) must bypass the Next.js rewrite proxy, which buffers
+// streaming responses and delivers events in batches instead of real-time.
+// Connect directly to the backend for SSE connections.
+const SSE_BASE =
+  process.env.NEXT_PUBLIC_SSE_BASE ??
+  process.env.NEXT_PUBLIC_API_BASE ??
+  "http://localhost:8000"
+
 export class ApiError extends Error {
   status: number
   body: unknown
@@ -322,7 +330,7 @@ export type GlobalEvent =
     }
 
 function subscribe<T>(path: string, onEvent: (event: T) => void): () => void {
-  const source = new EventSource(`${BASE}${path}`)
+  const source = new EventSource(`${SSE_BASE}${path}`)
   source.onmessage = (msg) => {
     if (!msg.data) return
     try {

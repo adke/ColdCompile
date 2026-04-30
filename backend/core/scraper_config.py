@@ -1,10 +1,12 @@
 """Scraper configuration.
 
-Defaults live in this file. User-edited values live in
-`backend/data/scraper_config.json` and are loaded on import. The `SCRAPER_CONFIG`
-dict plus `POSITIVE_KEYWORDS` / `NEGATIVE_KEYWORDS` lists are mutated in place
-when the UI saves new values, so other modules that imported them see the
-update without reloading.
+- **Defaults** are defined here (`_DEFAULTS`, keyword lists) and copied into
+  `SCRAPER_CONFIG` / `POSITIVE_KEYWORDS` / `NEGATIVE_KEYWORDS` at import time.
+- **Disk** (`backend/data/scraper_config.json`): call `load_from_disk()` once at
+  process startup (FastAPI lifespan in `app.main`, and the outreach CLI) to
+  overlay saved values onto those defaults. Missing file = keep defaults.
+- **Saves** (`save_to_disk`): the UI writes JSON and updates the same in-memory
+  dicts in place so running code sees changes without restarting.
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ _DEFAULTS: dict = {
         "software development engineer I",
     ],
     "location": "San Francisco, California",
-    "sites": ["linkedin", "indeed", "glassdoor", "zip_recruiter", "google"],
+    "sites": ["linkedin", "indeed", "glassdoor", "zip_recruiter"],
     "interval_minutes": 30,
     # JobSpy applies this per site; higher values pull more rows per query before dedup.
     "results_per_query": 30,
@@ -132,6 +134,3 @@ def get_full_config() -> dict:
         "positive_keywords": list(POSITIVE_KEYWORDS),
         "negative_keywords": list(NEGATIVE_KEYWORDS),
     }
-
-
-load_from_disk()

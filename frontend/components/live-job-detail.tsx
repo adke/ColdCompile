@@ -209,9 +209,11 @@ export function LiveJobDetail({
   // job), reset all local state to match.
   useEffect(() => {
     dispatch({ kind: "reset", job: initialJob })
+    const hasRunId = Boolean(initialJob.run_id)
+    const isProcessing = initialJob.status === "processing"
     setRunId(initialJob.run_id ?? null)
-    setIsLive(Boolean(initialJob.run_id) || initialJob.status === "processing")
-  }, [initialJob])
+    setIsLive(hasRunId || isProcessing)
+  }, [initialJob.id]) // Only reset when job ID changes, not on every initialJob update
 
   // ---- SSE subscription ---------------------------------------------------
   // `dispatch` is stable (React guarantee), so this effect only re-runs when
@@ -229,12 +231,11 @@ export function LiveJobDetail({
       // Let the reducer apply the event to the current state.
       dispatch({ kind: "event", event })
 
-      // When the pipeline finishes, stop listening and fetch the final
-      // server-side state (which includes persisted fields the SSE events
-      // don't carry, like gmail_draft_id).
+      // When the pipeline finishes, fetch the final server-side state
+      // (which includes persisted fields the SSE events don't carry,
+      // like gmail_draft_id), but keep the subscription alive for a bit
+      // to allow reconnection if the user navigates back.
       if (event.type === "pipeline_complete") {
-        setIsLive(false)
-        setRunId(null)
         jobsApi
           .get(initialJob.id)
           .then((fresh) => {
@@ -243,6 +244,12 @@ export function LiveJobDetail({
             // server state. We don't notify on every SSE event to avoid an
             // infinite parent→child→parent re-render loop.
             onJobChangeRef.current?.(fresh)
+            // Stop showing the "live" indicator after a short delay
+            setTimeout(() => {
+              if (!cancelled) {
+                setIsLive(false)
+              }
+            }, 2000)
           })
           .catch((err) => console.warn("[job detail] refresh failed", err))
       }

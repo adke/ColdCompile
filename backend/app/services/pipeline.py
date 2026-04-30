@@ -173,6 +173,11 @@ class PipelineService:
         self._active.pop(run_id, None)
         if job_id:
             self._by_job.pop(job_id, None)
+            # Clear run_id from job after a delay to allow reconnection
+            await asyncio.sleep(2.0)
+            await asyncio.to_thread(
+                update_status, job_id, _map_job_status(pipeline_status), run_id=None
+            )
         return final_state
 
     # ---- Internals ---------------------------------------------------------
@@ -189,10 +194,11 @@ class PipelineService:
         pipeline_status: str,
     ) -> None:
         job_status = _map_job_status(pipeline_status)
+        # Keep run_id in the job record so the frontend can reconnect to the SSE stream
+        # if the user navigates back while the pipeline is still completing
         extras: dict[str, Any] = {
             "pipeline_status": pipeline_status,
             "node_results": node_results,
-            "run_id": None,
         }
         lead = final_state.get("lead") or {}
         if lead and lead.get("email"):

@@ -14,6 +14,27 @@ def _parse_domain(url: str) -> str:
     return normalize_email_domain(url)
 
 
+def _jobspy_site_strings(requested: list[str]) -> list[str]:
+    """Keep only site names supported by the installed python-jobspy `Site` enum."""
+    from jobspy.scrapers import Site  # type: ignore[import-untyped]
+
+    allowed = {m.name.lower() for m in Site}
+    normalized = [str(s).strip().lower().replace("-", "_") for s in requested]
+    kept = [s for s in normalized if s in allowed]
+    dropped = sorted({s for s in normalized if s not in allowed})
+    if dropped:
+        logger.warning(
+            "[scraper] Dropping unsupported site(s) for this JobSpy build: %s (supported: %s)",
+            dropped,
+            sorted(allowed),
+        )
+    if not kept:
+        fallback = sorted(allowed)
+        logger.warning("[scraper] No valid sites in config; using %s", fallback)
+        return fallback
+    return kept
+
+
 def scrape_new_grad_jobs(config: dict | None = None) -> list[dict]:
     """Scrape jobs from all configured sources and filter for software roles.
 
@@ -21,7 +42,7 @@ def scrape_new_grad_jobs(config: dict | None = None) -> list[dict]:
     """
     cfg = config or SCRAPER_CONFIG
     queries = cfg.get("search_queries", SCRAPER_CONFIG["search_queries"])
-    sites = cfg.get("sites", SCRAPER_CONFIG["sites"])
+    sites = _jobspy_site_strings(cfg.get("sites", SCRAPER_CONFIG["sites"]))
     results_per_query = cfg.get("results_per_query", 25)
     hours_old = cfg.get("hours_old", 72)
     location = cfg.get("location", "")

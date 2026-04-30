@@ -27,7 +27,7 @@ from backend.core.graph import graph
 from backend.core.job_scraper import scrape_new_grad_jobs
 from backend.core.job_store import add_jobs, get_summary, update_status
 from backend.core.paths import CONTACTED_PATH, ENV_PATH, RESUME_PATH, ensure_dirs
-from backend.core.scraper_config import SCRAPER_CONFIG
+from backend.core.scraper_config import SCRAPER_CONFIG, load_from_disk
 from backend.core.state import OutreachState
 
 load_dotenv(ENV_PATH)
@@ -234,6 +234,7 @@ def main() -> None:
     args = parser.parse_args()
 
     ensure_dirs()
+    load_from_disk()
 
     resume_path = os.environ.get("RESUME_PATH") or str(RESUME_PATH)
     if not os.path.exists(resume_path):

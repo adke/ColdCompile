@@ -87,6 +87,8 @@ function DashboardBody() {
     void reload()
   }, [reload])
 
+  // The global event listener with replay=true will automatically restore
+  // cycle progress state from event history when the component mounts
   useGlobalEventListener(
     (event) => {
       if (
@@ -115,20 +117,30 @@ function DashboardBody() {
 
       if (event.type === "cycle_progress") {
         setTriggering(false)
-        setCycleProgress({
-          cycle: event.cycle,
-          phase: event.phase,
-          completed: event.completed,
-          total: event.total,
-          scraped: event.scraped,
-          drafted: event.drafted,
-          skipped: event.skipped,
-          failed: event.failed,
-          currentCompany: event.current_company,
-          latestCompany: event.latest_company,
-          latestStatus: event.latest_status,
-          manual: event.manual,
-        })
+        // Only update if the cycle is still active (not complete)
+        if (event.phase !== "complete") {
+          setCycleProgress({
+            cycle: event.cycle,
+            phase: event.phase,
+            completed: event.completed,
+            total: event.total,
+            scraped: event.scraped,
+            drafted: event.drafted,
+            skipped: event.skipped,
+            failed: event.failed,
+            currentCompany: event.current_company,
+            latestCompany: event.latest_company,
+            latestStatus: event.latest_status,
+            manual: event.manual,
+          })
+        }
+      }
+
+      if (event.type === "cycle_complete") {
+        // Keep the progress visible for a bit after completion
+        setCycleProgress((prev) => 
+          prev ? { ...prev, phase: "complete" } : null
+        )
       }
     },
     [reload],

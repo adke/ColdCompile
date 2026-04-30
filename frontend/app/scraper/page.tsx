@@ -17,7 +17,6 @@ const AVAILABLE_SITES = [
   "indeed",
   "glassdoor",
   "zip_recruiter",
-  "google",
 ] as const
 
 export default function ScraperPage() {
