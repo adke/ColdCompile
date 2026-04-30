@@ -3,7 +3,6 @@ import os
 import re
 import base64
 from email.message import EmailMessage
-from urllib.parse import urlparse
 
 from tavily import TavilyClient
 from langchain_openai import ChatOpenAI
@@ -16,6 +15,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from .state import OutreachState
 from .contact_providers import discover_contact
+from .domain_utils import normalize_email_domain, parse_host
 from .email_verifier import verify_email
 from .cache import read_cache, write_cache, run_stats
 from .paths import CREDENTIALS_PATH, TOKEN_PATH
@@ -132,14 +132,7 @@ def _get_gmail_service():
 
 def _parse_host(url: str) -> str:
     """Extract clean hostname from a URL, or empty string on failure."""
-    try:
-        parsed = urlparse(url)
-        host = parsed.hostname or ""
-        if host.startswith("www."):
-            host = host[4:]
-        return host if "." in host else ""
-    except Exception:
-        return ""
+    return parse_host(url)
 
 
 def _extract_domain(urls: list[str], company_name: str = "") -> str:
@@ -157,7 +150,9 @@ def _extract_domain(urls: list[str], company_name: str = "") -> str:
             continue
         host_core = host.lower().replace(".", "").replace("-", "")
         if company_lower and company_lower in host_core:
-            return host
+            normalized = normalize_email_domain(host)
+            if normalized:
+                return normalized
 
     # Second pass: first non-skip domain (still allow if company name is in it)
     for url in urls:
@@ -168,7 +163,9 @@ def _extract_domain(urls: list[str], company_name: str = "") -> str:
         is_skip = any(host.endswith(skip) for skip in SKIP_DOMAINS)
         if is_skip and not (company_lower and company_lower in host_core):
             continue
-        return host
+        normalized = normalize_email_domain(host)
+        if normalized:
+            return normalized
     return ""
 
 
@@ -183,9 +180,11 @@ def research_node(state: OutreachState) -> dict:
         cached = read_cache("tavily", cache_key, ttl_hours=RESEARCH_TTL)
         if cached:
             logger.info("[research] Using cached research for %s", company)
+            cached_domain = normalize_email_domain(cached.get("domain", ""))
+            domain = normalize_email_domain(state.get("company_domain") or "") or cached_domain
             return {
                 "company_context": cached.get("context", ""),
-                "company_domain": cached.get("domain", ""),
+                "company_domain": domain,
             }
 
         logger.info("[tavily] API call -> research search for '%s'", company)
@@ -203,7 +202,7 @@ def research_node(state: OutreachState) -> dict:
         urls = [r.get("url", "") for r in results]
         extracted_domain = _extract_domain(urls, company)
         # Preserve explicit domain from targets.csv if already set
-        domain = state.get("company_domain") or extracted_domain
+        domain = normalize_email_domain(state.get("company_domain") or "") or extracted_domain
         logger.info("[research] Got %d results for %s (domain: %s)", len(results), company, domain or "none")
 
         write_cache("tavily", cache_key, {"context": context, "domain": domain})
@@ -256,10 +255,10 @@ def discover_contact_node(state: OutreachState) -> dict:
     logger.info("[discover_contact] Finding contact for %s", state["company_name"])
     contacted = list(state.get("contacted_emails") or [])
 
-    domain = (state.get("company_domain") or "").strip()
+    domain = normalize_email_domain(state.get("company_domain") or "")
     if not domain:
         logger.warning("[discover_contact] No domain for %s, skipping", state["company_name"])
-        return {"status": "no_lead_found"}
+        return {"status": "no_lead_found", "company_domain": ""}
 
     contact, status = discover_contact(
         company=state["company_name"],
@@ -270,9 +269,9 @@ def discover_contact_node(state: OutreachState) -> dict:
 
     if contact:
         logger.info("[discover_contact] Found: %s <%s> [%s]", contact["name"], contact["email"], contact["source"])
-        return {"lead": contact, "status": status}
+        return {"lead": contact, "status": status, "company_domain": domain}
     logger.info("[discover_contact] No lead found for %s", state["company_name"])
-    return {"status": "no_lead_found"}
+    return {"status": "no_lead_found", "company_domain": domain}
 
 
 # ---------------------------------------------------------------------------

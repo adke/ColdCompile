@@ -1,9 +1,9 @@
 import logging
 import re
-from urllib.parse import urlparse
 
 from jobspy import scrape_jobs
 
+from .domain_utils import normalize_email_domain
 from .scraper_config import SCRAPER_CONFIG, NEGATIVE_KEYWORDS
 
 
@@ -17,17 +17,8 @@ logger = logging.getLogger(__name__)
 
 
 def _parse_domain(url: str) -> str:
-    """Extract clean hostname from a URL (mirrors nodes._parse_host)."""
-    if not url or not isinstance(url, str):
-        return ""
-    try:
-        parsed = urlparse(url)
-        host = parsed.hostname or ""
-        if host.startswith("www."):
-            host = host[4:]
-        return host if "." in host else ""
-    except Exception:
-        return ""
+    """Extract the likely company email domain from a URL."""
+    return normalize_email_domain(url)
 
 
 def _passes_filter(title: str, description: str) -> bool:

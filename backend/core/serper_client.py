@@ -39,6 +39,14 @@ def serper_search(query: str, num: int = 10) -> list[dict]:
             logger.warning("[serper] Rate-limited by API for '%s'", query)
             return []
 
+        if resp.status_code == 400:
+            logger.error(
+                "[serper] Bad request for '%s': %s",
+                query,
+                resp.text[:500],
+            )
+            return []
+
         resp.raise_for_status()
         organic = resp.json().get("organic", []) or []
         write_cache("serper", query, {"organic": organic})

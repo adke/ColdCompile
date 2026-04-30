@@ -9,6 +9,7 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from pydantic import BaseModel, Field
 
 from .cache import read_cache, write_cache, run_stats
+from .domain_utils import normalize_email_domain
 from .email_verifier import verify_email
 from .serper_client import serper_search
 
@@ -131,6 +132,10 @@ class HunterProvider:
 
         Returns a single Contact dict or None.
         """
+        domain = normalize_email_domain(domain)
+        if not domain:
+            return None
+
         cache_key = _hunter_cache_key(company, department)
         cached = read_cache("hunter", cache_key, ttl_hours=HUNTER_TTL)
         if cached:
@@ -237,11 +242,14 @@ def _pick_best_contact(
 def _serper_query_templates(company: str, domain: str, target_role: str) -> list[str]:
     """Fixed list of queries tried in order (no prioritization across them)."""
     role = (target_role or "").strip() or "recruiter"
+    email_domain = f"@{domain}"
     return [
-        f'"@{domain}" "{company}" recruiter OR "talent acquisition"',
-        f'"@{domain}" "{company}" "engineering manager" OR "hiring manager"',
-        f'site:linkedin.com/in "{company}" {role}',
-        f'"{company}" team OR about contact "@{domain}"',
+        f'{email_domain} "{company}" recruiter',
+        f'{email_domain} "{company}" "talent acquisition"',
+        f'{email_domain} "{company}" "engineering manager"',
+        f'{email_domain} "{company}" "hiring manager"',
+        f'site:linkedin.com/in "{company}" "{role}"',
+        f'"{company}" team about contact {email_domain}',
     ]
 
 
@@ -381,6 +389,7 @@ class SerperEmailProvider:
         `@domain` addresses in appearance order; returns the first one that is
         not in `exclude` and verifies as valid/catch_all via MyEmailVerifier.
         """
+        domain = normalize_email_domain(domain)
         if not domain:
             return None
 
@@ -449,6 +458,11 @@ def discover_contact(
 
     Returns (contact_dict, status) where status is 'pending' or 'no_lead_found'.
     """
+    company_domain = normalize_email_domain(company_domain)
+    if not company_domain:
+        logger.info("[discover] No usable email domain for %s", company)
+        return None, "no_lead_found"
+
     exclude = set(contacted_emails)
     department = _department_for_role(target_role)
     logger.info(
