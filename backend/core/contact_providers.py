@@ -9,7 +9,6 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from pydantic import BaseModel, Field
 
 from .cache import read_cache, write_cache, run_stats
-from .domain_utils import normalize_email_domain
 from .email_verifier import verify_email
 from .serper_client import serper_search
 
@@ -132,7 +131,6 @@ class HunterProvider:
 
         Returns a single Contact dict or None.
         """
-        domain = normalize_email_domain(domain)
         if not domain:
             return None
 
@@ -389,7 +387,6 @@ class SerperEmailProvider:
         `@domain` addresses in appearance order; returns the first one that is
         not in `exclude` and verifies as valid/catch_all via MyEmailVerifier.
         """
-        domain = normalize_email_domain(domain)
         if not domain:
             return None
 
@@ -458,7 +455,6 @@ def discover_contact(
 
     Returns (contact_dict, status) where status is 'pending' or 'no_lead_found'.
     """
-    company_domain = normalize_email_domain(company_domain)
     if not company_domain:
         logger.info("[discover] No usable email domain for %s", company)
         return None, "no_lead_found"

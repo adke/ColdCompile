@@ -255,7 +255,7 @@ def discover_contact_node(state: OutreachState) -> dict:
     logger.info("[discover_contact] Finding contact for %s", state["company_name"])
     contacted = list(state.get("contacted_emails") or [])
 
-    domain = normalize_email_domain(state.get("company_domain") or "")
+    domain = (state.get("company_domain") or "").strip()
     if not domain:
         logger.warning("[discover_contact] No domain for %s, skipping", state["company_name"])
         return {"status": "no_lead_found", "company_domain": ""}
