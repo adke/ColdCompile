@@ -17,17 +17,32 @@ from .paths import SCRAPER_CONFIG_PATH
 logger = logging.getLogger(__name__)
 
 _DEFAULTS: dict = {
+    # Multiple queries × sites × results_per_query grows the raw pool before the same
+    # software/full-time filters in job_filters.py. Prefer SWE-shaped phrases that
+    # match titles users want (new grad / entry / campus), not broad "engineer" terms.
     "search_queries": [
         "software engineer new grad",
         "new grad software developer 2026",
+        "entry level software engineer",
+        "junior software engineer",
+        "associate software engineer",
+        "graduate software engineer",
+        "early career software engineer",
+        "university software engineer",
+        "campus hire software engineer",
+        "SDE new graduate",
+        "software development engineer I",
     ],
-    "location": "USA",
+    "location": "San Francisco, California",
     "sites": ["linkedin", "indeed", "glassdoor", "zip_recruiter", "google"],
     "interval_minutes": 30,
-    "results_per_query": 10,
-    "hours_old": 72,
+    # JobSpy applies this per site; higher values pull more rows per query before dedup.
+    "results_per_query": 30,
+    # Wider recency window pulls more distinct postings; relevance is unchanged.
+    "hours_old": 168,
     "target_role": "University Recruiter",
-    "max_jobs_per_cycle": 10,
+    # Raise cap so cycles can persist more passes after filtering (was leaving matches unused).
+    "max_jobs_per_cycle": 20,
 }
 
 _DEFAULT_POSITIVE_KEYWORDS: list[str] = [
