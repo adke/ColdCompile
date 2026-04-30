@@ -1,17 +1,10 @@
 import logging
-import re
 
 from jobspy import scrape_jobs
 
 from .domain_utils import normalize_email_domain
-from .scraper_config import SCRAPER_CONFIG, NEGATIVE_KEYWORDS
-
-
-def _negative_title_re() -> re.Pattern:
-    return re.compile(
-        r"\b(?:" + "|".join(re.escape(kw.strip()) for kw in NEGATIVE_KEYWORDS) + r")\b",
-        re.IGNORECASE,
-    )
+from .job_filters import job_filter_reason
+from .scraper_config import SCRAPER_CONFIG
 
 logger = logging.getLogger(__name__)
 
@@ -21,13 +14,8 @@ def _parse_domain(url: str) -> str:
     return normalize_email_domain(url)
 
 
-def _passes_filter(title: str, description: str) -> bool:
-    """Return True if the job looks like a new-grad / entry-level role."""
-    return not _negative_title_re().search(title)
-
-
 def scrape_new_grad_jobs(config: dict | None = None) -> list[dict]:
-    """Scrape jobs from all configured sources and filter for new-grad roles.
+    """Scrape jobs from all configured sources and filter for software roles.
 
     Returns a list of normalized job dicts.
     """
@@ -75,8 +63,15 @@ def scrape_new_grad_jobs(config: dict | None = None) -> list[dict]:
             seen_urls.add(job_url)
 
             description = str(row.get("description") or "").strip()
-            if not _passes_filter(title, description):
-                print(f"Filtered out: {title} at {company}")
+            employment_type = str(rd.get("job_type") or rd.get("employment_type") or "").strip()
+            rejection_reason = job_filter_reason(title, description, employment_type)
+            if rejection_reason:
+                logger.info(
+                    "[scraper] Filtered out %s at %s: %s",
+                    title,
+                    company,
+                    rejection_reason,
+                )
                 continue
 
             company_url_direct = str(row.get("company_url_direct") or "").strip()
@@ -91,6 +86,7 @@ def scrape_new_grad_jobs(config: dict | None = None) -> list[dict]:
                 "source": str(row.get("site") or "").strip(),
                 "date_posted": str(row.get("date_posted") or "").strip(),
                 "company_domain": domain,
+                "job_type": employment_type,
             }
             all_jobs.append(job)
 
