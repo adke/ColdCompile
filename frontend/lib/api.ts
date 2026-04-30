@@ -269,6 +269,26 @@ export type GlobalEvent =
   | PipelineEvent
   | { type: "cycle_start"; cycle: number; started_at: string; manual: boolean }
   | {
+      type: "cycle_progress"
+      cycle: number
+      manual: boolean
+      phase: "scraping" | "running" | "complete"
+      completed: number
+      total: number
+      scraped: number
+      new: number
+      drafted: number
+      no_lead: number
+      bounced: number
+      skipped: number
+      failed: number
+      current_job_id?: string | null
+      current_company?: string | null
+      latest_job_id?: string | null
+      latest_company?: string | null
+      latest_status?: string | null
+    }
+  | {
       type: "cycle_complete"
       cycle: number
       stats: CycleRunResp

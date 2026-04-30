@@ -15,6 +15,9 @@ import {
   Clock,
   Info,
   RefreshCw,
+  CheckCircle2,
+  LoaderCircle,
+  Search,
 } from "lucide-react"
 
 import { AppShell } from "@/components/app-shell"
@@ -30,6 +33,7 @@ import {
   scraper,
 } from "@/lib/api"
 import { useGlobalEventListener } from "@/lib/events-context"
+import { cn } from "@/lib/utils"
 import type { ScrapedJob } from "@/lib/types"
 
 const API_BUDGETS = {
@@ -37,6 +41,21 @@ const API_BUDGETS = {
   hunter: 500,
   serper: 2500,
   myemailverifier: 2000,
+}
+
+type CycleProgressState = {
+  cycle: number | null
+  phase: "starting" | "scraping" | "running" | "complete"
+  completed: number
+  total: number
+  scraped: number
+  drafted: number
+  skipped: number
+  failed: number
+  currentCompany?: string | null
+  latestCompany?: string | null
+  latestStatus?: string | null
+  manual?: boolean
 }
 
 export default function DashboardPage() {
@@ -51,6 +70,8 @@ function DashboardBody() {
   const [data, setData] = useState<DashboardSummaryResp | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [triggering, setTriggering] = useState(false)
+  const [cycleProgress, setCycleProgress] =
+    useState<CycleProgressState | null>(null)
 
   const reload = useCallback(async () => {
     try {
@@ -77,23 +98,71 @@ function DashboardBody() {
       ) {
         void reload()
       }
+
+      if (event.type === "cycle_start") {
+        setCycleProgress({
+          cycle: event.cycle,
+          phase: "scraping",
+          completed: 0,
+          total: 0,
+          scraped: 0,
+          drafted: 0,
+          skipped: 0,
+          failed: 0,
+          manual: event.manual,
+        })
+      }
+
+      if (event.type === "cycle_progress") {
+        setTriggering(false)
+        setCycleProgress({
+          cycle: event.cycle,
+          phase: event.phase,
+          completed: event.completed,
+          total: event.total,
+          scraped: event.scraped,
+          drafted: event.drafted,
+          skipped: event.skipped,
+          failed: event.failed,
+          currentCompany: event.current_company,
+          latestCompany: event.latest_company,
+          latestStatus: event.latest_status,
+          manual: event.manual,
+        })
+      }
     },
     [reload],
   )
 
   const handleTrigger = useCallback(async () => {
     setTriggering(true)
+    setCycleProgress({
+      cycle: null,
+      phase: "starting",
+      completed: 0,
+      total: 0,
+      scraped: 0,
+      drafted: 0,
+      skipped: 0,
+      failed: 0,
+      manual: true,
+    })
     try {
       await scraper.trigger()
     } catch (err) {
       if (err instanceof ApiError) {
         alert(err.message)
       }
-    } finally {
+      setCycleProgress(null)
       setTriggering(false)
-      setTimeout(reload, 400)
     }
-  }, [reload])
+  }, [])
+
+  useEffect(() => {
+    if (cycleProgress?.phase !== "complete") return
+    const timeout = window.setTimeout(() => setCycleProgress(null), 8000)
+    return () => window.clearTimeout(timeout)
+  }, [cycleProgress?.cycle, cycleProgress?.phase])
 
   if (error) {
     return <ErrorBanner message={error} onRetry={reload} />
@@ -110,6 +179,8 @@ function DashboardBody() {
   const recentContacts = [...data.recentContacts]
     .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))
     .slice(0, 5)
+  const cycleActive =
+    triggering || (cycleProgress !== null && cycleProgress.phase !== "complete")
 
   return (
     <>
@@ -124,15 +195,27 @@ function DashboardBody() {
                 <Upload className="size-3.5" /> Upload CSV
               </Link>
             </Button>
-            <Button size="sm" onClick={handleTrigger} disabled={triggering}>
-              <Play className="size-3.5" />
-              {triggering ? "Starting..." : "Run scrape cycle now"}
+            <Button size="sm" onClick={handleTrigger} disabled={cycleActive}>
+              {cycleActive ? (
+                <LoaderCircle className="size-3.5 animate-spin" />
+              ) : (
+                <Play className="size-3.5" />
+              )}
+              {cycleActive
+                ? cycleProgress?.total
+                  ? `Running (${cycleProgress.completed}/${cycleProgress.total})`
+                  : cycleProgress?.phase === "scraping"
+                    ? "Scraping..."
+                  : "Starting..."
+                : "Run scrape cycle now"}
             </Button>
           </>
         }
       />
 
       <div className="flex flex-col gap-6 px-6 py-6 md:px-10 md:py-8">
+        {cycleProgress ? <CycleProgressPanel progress={cycleProgress} /> : null}
+
         <section aria-label="Key metrics" className="flex flex-col gap-3">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Info className="size-3.5" />
@@ -408,6 +491,164 @@ function computeCounts(data: DashboardSummaryResp) {
     skipped: data.jobSummary.skipped,
     failed: data.jobSummary.failed,
   }
+}
+
+function CycleProgressPanel({ progress }: { progress: CycleProgressState }) {
+  const hasTotal = progress.total > 0
+  const percent = hasTotal
+    ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
+    : progress.phase === "complete"
+      ? 100
+      : 0
+  const isIndeterminate =
+    progress.phase === "starting" || progress.phase === "scraping"
+  const isComplete = progress.phase === "complete"
+  const title = isComplete
+    ? "Scrape cycle complete"
+    : progress.phase === "running"
+      ? "Scrape cycle running"
+      : "Preparing scrape cycle"
+  const detail = progress.currentCompany
+    ? `Running pipeline for ${progress.currentCompany}`
+    : progress.latestCompany
+      ? `Last finished: ${progress.latestCompany} · ${formatPipelineStatus(progress.latestStatus)}`
+      : progress.phase === "scraping"
+        ? "Collecting fresh job matches before the pipeline queue starts."
+        : progress.phase === "starting"
+          ? "Opening the cycle and waiting for the scraper to report back."
+          : hasTotal
+            ? "All queued jobs have finished the pipeline."
+            : "No new jobs were queued for this cycle."
+
+  return (
+    <section
+      aria-label="Scrape cycle progress"
+      aria-live="polite"
+      className={cn(
+        "stripe-card overflow-hidden p-5 stagger-reveal",
+        isComplete ? "border border-success/20" : "border border-primary/20",
+      )}
+    >
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start">
+          <div className="flex min-w-0 items-start gap-3">
+            <div
+              className={cn(
+                "flex size-10 shrink-0 items-center justify-center rounded-lg",
+                isComplete
+                  ? "bg-success/10 text-success"
+                  : "bg-primary/10 text-primary",
+              )}
+            >
+              {isComplete ? (
+                <CheckCircle2 className="size-5" />
+              ) : progress.phase === "scraping" ? (
+                <Search className="size-5" />
+              ) : (
+                <LoaderCircle className="size-5 animate-spin" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+                {progress.cycle ? (
+                  <span className="rounded-md border border-border bg-background/50 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    #{progress.cycle}
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-baseline gap-2 font-mono">
+            <span className="text-2xl font-semibold text-foreground">
+              {isIndeterminate && !hasTotal ? "--" : `${percent}%`}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {hasTotal ? `${progress.completed}/${progress.total}` : "discovering"}
+            </span>
+          </div>
+        </div>
+
+        <div
+          className="relative h-2 overflow-hidden rounded-full bg-muted"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={hasTotal ? progress.total : 100}
+          aria-valuenow={hasTotal ? progress.completed : undefined}
+        >
+          {isIndeterminate && !hasTotal ? (
+            <div className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-gradient-to-r from-primary via-info to-success animate-progress-indeterminate" />
+          ) : (
+            <div
+              className={cn(
+                "h-full rounded-full transition-all duration-700",
+                isComplete
+                  ? "bg-success"
+                  : "bg-gradient-to-r from-primary via-info to-success",
+              )}
+              style={{
+                width: `${percent}%`,
+                transitionTimingFunction: "cubic-bezier(0.16, 1, 0.3, 1)",
+              }}
+            />
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+          <ProgressStat label="Scraped" value={progress.scraped} />
+          <ProgressStat label="Queued" value={progress.total} />
+          <ProgressStat
+            label="Drafted"
+            value={progress.drafted}
+            className="text-success"
+          />
+          <ProgressStat
+            label="Skipped"
+            value={progress.skipped}
+            className="text-warning"
+          />
+          <ProgressStat
+            label="Failed"
+            value={progress.failed}
+            className={progress.failed ? "text-destructive" : undefined}
+          />
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function ProgressStat({
+  label,
+  value,
+  className,
+}: {
+  label: string
+  value: number
+  className?: string
+}) {
+  return (
+    <div className="rounded-lg border border-border bg-background/50 px-3 py-2">
+      <p className="text-[10px] font-semibold uppercase text-muted-foreground">
+        {label}
+      </p>
+      <p className={cn("mt-0.5 font-mono text-sm text-foreground", className)}>
+        {value}
+      </p>
+    </div>
+  )
+}
+
+function formatPipelineStatus(status?: string | null) {
+  return (
+    {
+      drafted: "Drafted",
+      no_lead_found: "No lead",
+      bounced: "Bounced",
+      failed: "Failed",
+    }[status ?? ""] ?? "Finished"
+  )
 }
 
 function LegendDot({ className }: { className: string }) {

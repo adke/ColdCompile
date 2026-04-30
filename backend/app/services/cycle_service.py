@@ -86,6 +86,13 @@ class CycleService:
         self._cycle_task = asyncio.create_task(self._run_cycle(manual=True))
         return await self._cycle_task
 
+    def start(self, *, manual: bool = True) -> dict:
+        """Start a cycle in the background and return the current service state."""
+        if self._cycle_task and not self._cycle_task.done():
+            raise RuntimeError("a cycle is already running")
+        self._cycle_task = asyncio.create_task(self._run_cycle(manual=manual))
+        return self.state()
+
     # ---- Public queries -----------------------------------------------------
     def state(self) -> dict:
         return {
@@ -115,6 +122,44 @@ class CycleService:
         self._resume_loaded_from = path_str
         return self._resume_text
 
+    def _publish_cycle_progress(
+        self,
+        *,
+        cycle: int,
+        manual: bool,
+        phase: str,
+        completed: int,
+        total: int,
+        stats: dict,
+        current_job: Optional[dict] = None,
+        latest_job: Optional[dict] = None,
+        latest_status: Optional[str] = None,
+    ) -> None:
+        event = {
+            "type": "cycle_progress",
+            "cycle": cycle,
+            "manual": manual,
+            "phase": phase,
+            "completed": completed,
+            "total": total,
+            "scraped": int(stats.get("scraped", 0)),
+            "new": int(stats.get("new", total)),
+            "drafted": int(stats.get("drafted", 0)),
+            "no_lead": int(stats.get("no_lead", 0)),
+            "bounced": int(stats.get("bounced", 0)),
+            "skipped": int(stats.get("no_lead", 0)) + int(stats.get("bounced", 0)),
+            "failed": int(stats.get("failed", 0)),
+        }
+        if current_job:
+            event["current_job_id"] = current_job.get("id")
+            event["current_company"] = current_job.get("company")
+        if latest_job:
+            event["latest_job_id"] = latest_job.get("id")
+            event["latest_company"] = latest_job.get("company")
+        if latest_status:
+            event["latest_status"] = latest_status
+        self.bus.publish(GLOBAL_TOPIC, event)
+
     async def _run_cycle(self, *, manual: bool) -> dict:
         self._current_cycle += 1
         cycle = self._current_cycle
@@ -126,6 +171,15 @@ class CycleService:
             "started_at": started_at.isoformat(),
             "manual": manual,
         })
+
+        self._publish_cycle_progress(
+            cycle=cycle,
+            manual=manual,
+            phase="scraping",
+            completed=0,
+            total=0,
+            stats={},
+        )
 
         raw_jobs: list[dict] = await asyncio.to_thread(scrape_new_grad_jobs)
         max_per_cycle = int(SCRAPER_CONFIG.get("max_jobs_per_cycle", 10))
@@ -153,8 +207,17 @@ class CycleService:
 
         target_role = SCRAPER_CONFIG.get("target_role", "University Recruiter")
         trigger = "manual" if manual else "scraper"
+        self._publish_cycle_progress(
+            cycle=cycle,
+            manual=manual,
+            phase="running" if new_jobs else "complete",
+            completed=0,
+            total=len(new_jobs),
+            stats=stats,
+            current_job=new_jobs[0] if new_jobs else None,
+        )
 
-        for job in new_jobs:
+        for index, job in enumerate(new_jobs, start=1):
             prev_emails = [c.get("email") for c in contacted.get(job["company"], []) if c.get("email")]
             initial_state: OutreachState = {
                 "company_name": job["company"],
@@ -183,6 +246,17 @@ class CycleService:
             except Exception as e:
                 logger.exception("[cycle] pipeline error on %s: %s", job.get("company"), e)
                 stats["failed"] += 1
+                self._publish_cycle_progress(
+                    cycle=cycle,
+                    manual=manual,
+                    phase="complete" if index == len(new_jobs) else "running",
+                    completed=index,
+                    total=len(new_jobs),
+                    stats=stats,
+                    current_job=new_jobs[index] if index < len(new_jobs) else None,
+                    latest_job=job,
+                    latest_status="failed",
+                )
                 continue
 
             status = final.get("status", "failed")
@@ -196,6 +270,17 @@ class CycleService:
                 stats["failed"] += 1
 
             await asyncio.to_thread(_save_contacted, contacted)
+            self._publish_cycle_progress(
+                cycle=cycle,
+                manual=manual,
+                phase="complete" if index == len(new_jobs) else "running",
+                completed=index,
+                total=len(new_jobs),
+                stats=stats,
+                current_job=new_jobs[index] if index < len(new_jobs) else None,
+                latest_job=job,
+                latest_status=status,
+            )
 
         stored = cycles_store.record({**stats, "timestamp": started_at.isoformat()})
         self._last_cycle_at = started_at

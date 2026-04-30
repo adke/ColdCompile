@@ -412,4 +412,13 @@
     background-size: 200% 100%;
     animation: shimmer 2s infinite;
   }
+
+  @keyframes progress-indeterminate {
+    0% { transform: translateX(-120%); }
+    100% { transform: translateX(360%); }
+  }
+
+  .animate-progress-indeterminate {
+    animation: progress-indeterminate 1.35s var(--ease-stripe) infinite;
+  }
 }

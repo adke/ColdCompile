@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -32,7 +31,6 @@ def put_config(config: ScraperConfigModel):
 @router.post("/trigger", status_code=202)
 async def trigger(cycle_service: CycleService = Depends(get_cycle_service)):
     try:
-        asyncio.create_task(cycle_service.trigger())
+        return cycle_service.start(manual=True)
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))
-    return cycle_service.state()
