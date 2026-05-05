@@ -27,6 +27,9 @@ LOCAL_OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "gemma3:latest")
 
 RESEARCH_TTL = 168  # 7 days
 
+ALLOWED_INTERNSHIP_COMPANIES = ("Boosted.ai", "CharacterQuilt")
+ALLOWED_INTERNSHIP_COMPANY_KEYS = {"boosted", "boostedai", "characterquilt"}
+
 # Domains to skip when extracting company domain from search results
 SKIP_DOMAINS = {
     "linkedin.com", "wikipedia.org", "glassdoor.com", "indeed.com",
@@ -58,6 +61,49 @@ def _stringify_ai_content(content: str | list[str | dict]) -> str:
         else:
             parts.append("")
     return "".join(parts)
+
+
+def _company_key(company_name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", company_name.lower())
+
+
+def _is_allowed_internship_company(company_name: str) -> bool:
+    return _company_key(company_name) in ALLOWED_INTERNSHIP_COMPANY_KEYS
+
+
+def _target_company_employment_claim_found(text: str, target_company: str) -> bool:
+    company = target_company.strip()
+    if not text or len(_company_key(company)) < 4:
+        return False
+    company_ref = rf"(?<![A-Za-z0-9]){re.escape(company)}(?![A-Za-z0-9])"
+    patterns = [
+        rf"\b(?:during|in)\s+my\s+(?:time|internship|role|work|experience)\s+at\s+{company_ref}",
+        rf"\b(?:my|the)\s+(?:internship|role|work|experience|time)\s+at\s+{company_ref}",
+        rf"\bat\s+{company_ref}\s*,?\s+as\s+(?:a|an)\b",
+        rf"\b(?:worked|interned)\s+(?:at|for)\s+{company_ref}\b",
+        rf"\bfor\s+{company_ref}\s+as\s+(?:a|an)\b",
+    ]
+    return any(re.search(pattern, text, flags=re.IGNORECASE) for pattern in patterns)
+
+
+def _mentions_target_as_past_company(text: str, target_company: str) -> bool:
+    return (
+        not _is_allowed_internship_company(target_company)
+        and _target_company_employment_claim_found(text, target_company)
+    )
+
+
+def _split_sentences(text: str) -> list[str]:
+    return [part.strip() for part in re.split(r"(?<=[.!?])\s+", text.strip()) if part.strip()]
+
+
+def _without_target_employment_claim_sentences(text: str, target_company: str) -> str:
+    sentences = [
+        sentence
+        for sentence in _split_sentences(text)
+        if not _target_company_employment_claim_found(sentence, target_company)
+    ]
+    return " ".join(sentences).strip()
 
 
 def _get_llm(temperature: float = 0.0) -> ChatOpenAI:
@@ -296,52 +342,82 @@ def verify_node(state: OutreachState) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Node 5: Resume Router — Match most relevant internship to company
+# Node 5: Resume Router — Match strongest resume evidence to company
 # ---------------------------------------------------------------------------
+def _build_resume_system_prompt(extra_instruction: str = "") -> str:
+    prompt = (
+        "You are a career advisor extracting source-accurate, impact-driven "
+        "candidate evidence for cold outreach emails.\n\n"
+        "SOURCE BOUNDARIES (CRITICAL):\n"
+        "- RECIPIENT COMPANY / TARGET COMPANY is the company Adish is emailing. "
+        "It is not Adish's past employer, internship, project owner, or client.\n"
+        "- RESUME is the only source for Adish's employers, roles, projects, "
+        "technologies, and metrics.\n"
+        "- Company research and job descriptions are selection context only. "
+        "Use them to decide which resume facts are relevant, but NEVER write "
+        "them as Adish's background.\n"
+        "- You may mention the recipient company when explaining why the "
+        "resume evidence is relevant. Do not imply Adish already worked "
+        "there.\n\n"
+        "CANDIDATE: Adish Shah, Computer Engineering at University of Waterloo "
+        "(3.7 GPA). Seeking full-time Software Engineering roles.\n\n"
+        "ALLOWED SOURCE MATERIAL:\n"
+        "1. Pick exactly ONE internship/work experience from the resume: "
+        f"{ALLOWED_INTERNSHIP_COMPANIES[0]} or {ALLOWED_INTERNSHIP_COMPANIES[1]}.\n"
+        "2. You may add exactly ONE candidate project from the resume as "
+        "supplemental evidence, especially AI-agent projects, if it strengthens "
+        "the match.\n"
+        "3. All other employers/work experiences are outdated. Ignore them "
+        "completely. Projects are allowed only when they appear in the resume "
+        "as candidate projects.\n\n"
+        "SELECTION CRITERIA (in priority order):\n"
+        "1. Technology overlap with the recipient company or role\n"
+        "2. Domain relevance, especially AI agents, backend systems, infra, "
+        "data, and product workflows\n"
+        "3. Scale and measurable impact of the work\n\n"
+        "OUTPUT REQUIREMENTS:\n"
+        "Write exactly 2-3 concise sentences in first person.\n"
+        "Sentence 1: Start with 'At Boosted.ai...' or 'At CharacterQuilt...' "
+        "and describe what Adish built using specific technologies from the "
+        "resume.\n"
+        "Sentence 2: State a concrete impact metric from that same resume "
+        "experience, such as a percentage, time saved, speedup, user scale, "
+        "or data scale.\n"
+        "Sentence 3 (optional): If a relevant AI-agent or software project "
+        "exists in the resume, begin with 'In a related project...' or "
+        "'I also built...' and mention its technologies or impact. Otherwise, "
+        "use one more concrete detail from the chosen internship.\n\n"
+        "HARD RULES:\n"
+        "- Never describe candidate experience as happening at the recipient "
+        "company. Avoid phrases like 'At [recipient company]' or 'During my "
+        "time at [recipient company]' when discussing Adish's background.\n"
+        "- Never use the recipient company's products, customers, role title, "
+        "responsibilities, or tech stack as if they were Adish's past work.\n"
+        "- Do NOT mention both internships. Pick the single strongest "
+        "internship match.\n"
+        "- You MUST include at least one number or metric from the resume "
+        "(do NOT invent metrics).\n"
+        "- You MUST name specific technologies from the resume, not generic "
+        "categories.\n"
+        "- Do NOT use buzzwords like 'leveraged', 'utilized', 'spearheaded'.\n"
+        "- Output ONLY the 2-3 sentence resume evidence summary, nothing else."
+    )
+    if extra_instruction:
+        prompt += f"\n\nCORRECTION REQUIRED:\n{extra_instruction}"
+    return prompt
+
+
 def resume_node(state: OutreachState) -> dict:
     logger.info("[resume] Selecting best experience for %s", state["company_name"])
     try:
         llm = _get_writing_llm()
+        target_company = state["company_name"]
         messages = [
-            SystemMessage(
-                content=(
-                    "You are a career advisor extracting concrete, impact-driven experience "
-                    "summaries for cold outreach emails.\n\n"
-                    "CANDIDATE: Adish Shah, Computer Engineering at University of Waterloo "
-                    "(graduating August 2026, 3.7 GPA). Seeking full-time SWE roles starting "
-                    "September 2026.\n\n"
-                    "ALLOWED EXPERIENCES (pick exactly ONE):\n"
-                    "1. Boosted.ai\n"
-                    "2. CharacterQuilt\n"
-                    "All other resume entries are outdated. Ignore them completely.\n\n"
-                    "SELECTION CRITERIA (in priority order):\n"
-                    "1. Technology overlap with the target company (languages, frameworks, "
-                    "infrastructure)\n"
-                    "2. Domain relevance (AI/ML for ML companies, infra for cloud companies, "
-                    "etc.)\n"
-                    "3. Scale and measurable impact of the work\n\n"
-                    "OUTPUT REQUIREMENTS:\n"
-                    "Write exactly 2-3 sentences following this pattern:\n"
-                    "  Sentence 1: 'At [Company], as a [role], I [what you built/did] using "
-                    "[specific technologies from the resume that overlap with the target].'\n"
-                    "  Sentence 2: 'This resulted in [quantifiable outcome: percentage "
-                    "improvement, latency reduction, users impacted, data scale, etc.].'\n"
-                    "  Sentence 3 (optional): One more concrete achievement or technical "
-                    "detail that maps to what the target company does.\n\n"
-                    "HARD RULES:\n"
-                    "- You MUST include at least one number or metric from the resume "
-                    "(do NOT invent metrics).\n"
-                    "- You MUST name specific technologies from the resume, not generic "
-                    "categories.\n"
-                    "- Do NOT use buzzwords like 'leveraged', 'utilized', 'spearheaded'.\n"
-                    "- Do NOT mention both internships. Pick the single strongest match.\n"
-                    "- Output ONLY the 2-3 sentence summary, nothing else."
-                )
-            ),
+            SystemMessage(content=_build_resume_system_prompt()),
             HumanMessage(
                 content=(
-                    f"RESUME:\n{state['resume_text']}\n\n"
-                    f"TARGET COMPANY: {state['company_name']}\n"
+                    f"RESUME (only source for candidate history):\n{state['resume_text']}\n\n"
+                    f"RECIPIENT COMPANY (selection context only): {target_company}\n"
                     f"INDUSTRY & TECH: {state['company_industry']}\n"
                     f"CONTEXT: {state['company_context']}"
                 )
@@ -349,6 +425,32 @@ def resume_node(state: OutreachState) -> dict:
         ]
         response = llm.invoke(messages)
         summary = _stringify_ai_content(response.content)
+        if _mentions_target_as_past_company(summary, target_company):
+            logger.warning(
+                "[resume] Summary for %s implied candidate worked there; retrying",
+                target_company,
+            )
+            retry_messages = [
+                SystemMessage(
+                    content=_build_resume_system_prompt(
+                        f"The previous output incorrectly implied Adish worked at {target_company}. "
+                        f"{target_company} is only the recipient company. Rewrite "
+                        "using one allowed internship source company and, optionally, "
+                        "one resume project. You may mention the recipient company "
+                        "only as a fit connection, not as Adish's experience."
+                    )
+                ),
+                messages[1],
+            ]
+            response = llm.invoke(retry_messages)
+            summary = _stringify_ai_content(response.content)
+            if _mentions_target_as_past_company(summary, target_company):
+                cleaned = _without_target_employment_claim_sentences(summary, target_company)
+                logger.warning(
+                    "[resume] Removed target-company employment claim from summary for %s",
+                    target_company,
+                )
+                summary = cleaned
         logger.info("[resume] Selected experience for %s (%d chars)", state["company_name"], len(summary))
         return {"selected_internship": summary}
     except Exception as e:
@@ -378,7 +480,7 @@ class ColdEmail(BaseModel):
     )
     opening: str = Field(
         description=(
-            "Paragraph 1 (2-3 sentences): Self-introduction and company/job hook. "
+            "Paragraph 1 (2 concise sentences): Self-introduction and company/job hook. "
             "Introduce Adish Shah and University of Waterloo Computer Engineering, "
             "then reference something specific about the company or the job posting. "
             "Do NOT include any greeting (no Hi/Hello/Dear). Write flowing prose only."
@@ -387,15 +489,18 @@ class ColdEmail(BaseModel):
     experience: str = Field(
         description=(
             "Paragraph 2 (2-3 sentences): Relevant internship experience, "
-            "quantifiable impact, and why it makes the candidate a strong fit "
-            "for THIS company's work or THIS specific role. Must include at least "
-            "one concrete metric or number from the provided experience summary. "
+            "optional resume project evidence, quantifiable impact, and why it "
+            "makes the candidate a strong fit for THIS company's work or THIS "
+            "specific role. Must include at least one concrete metric or number "
+            "from the provided candidate evidence. NEVER say Adish worked at "
+            "the recipient company unless the candidate evidence explicitly "
+            "names that company as an allowed past employer. "
             "Write flowing prose only."
         )
     )
     ask: str = Field(
         description=(
-            "Paragraph 3 (1-2 sentences): State interest in full-time Software "
+            "Paragraph 3 (1 concise sentence, 2 max): State interest in full-time Software "
             "Engineering roles and make a clear, low-friction ask (15-min chat, "
             "connect with the hiring manager, or ask about new grad openings). "
             "Do NOT include any sign-off (no Best/Regards/Sincerely/name). "
@@ -414,8 +519,17 @@ def _build_generic_system_prompt() -> str:
         "You will produce THREE separate paragraphs as structured output "
         "fields: 'opening', 'experience', and 'ask'. Each field becomes its "
         "own paragraph in the final email. Do NOT merge content across fields.\n\n"
+        "Keep the final email concise: aim for 120-170 words before the "
+        "greeting and signature. Prefer 5 total sentences: 2 opening, "
+        "2 experience, and 1 ask.\n\n"
+        "SOURCE BOUNDARY: Company context describes the recipient company. "
+        "Candidate experience describes Adish only. Use the provided "
+        "candidate evidence as the only source for Adish's past employers, "
+        "roles, projects, technologies, and metrics. NEVER say Adish worked "
+        "at the recipient company unless the candidate evidence explicitly "
+        "names that company as an allowed past employer.\n\n"
         "===== PARAGRAPH 1 — OPENING (field: opening) =====\n\n"
-        "Write 2-3 sentences.\n"
+        "Write exactly 2 concise sentences.\n"
         "Sentence 1: Introduce yourself. You are Adish Shah, a Computer "
         "Engineering student at the University of Waterloo.\n"
         "Sentence 2: Reference something SPECIFIC about this company from the "
@@ -427,21 +541,21 @@ def _build_generic_system_prompt() -> str:
         "the company's core product and what it does.\n\n"
         "===== PARAGRAPH 2 — EXPERIENCE + FIT (field: experience) =====\n\n"
         "Write 2-3 sentences.\n"
-        "Sentence 3: Describe your most relevant internship experience and "
-        "what you built, using the provided experience summary. Weave it in "
-        "naturally, do NOT copy-paste it verbatim.\n"
+        "Sentence 3: Describe your most relevant internship experience and, "
+        "when useful, one resume project from the provided candidate evidence. "
+        "Weave it in naturally, do NOT copy-paste it verbatim.\n"
         "Sentence 4: State at least one concrete, quantifiable impact from "
-        "that experience (a number, percentage, scale metric, or measurable "
-        "outcome). This MUST come from the provided experience summary.\n"
+        "that evidence (a number, percentage, scale metric, or measurable "
+        "outcome). This MUST come from the provided candidate evidence.\n"
         "Sentence 5: Connect your experience to what this company does. "
-        "Explain specifically why the skills and results from your internship "
+        "Explain specifically why the skills and results from your resume evidence "
         "would translate to their engineering challenges.\n\n"
         "===== PARAGRAPH 3 — ASK (field: ask) =====\n\n"
-        "Write 1-2 sentences.\n"
+        "Write exactly 1 concise sentence.\n"
         "Sentence 6: State that you are looking for full-time Software "
         "Engineering roles.\n"
-        "Sentence 7: Make a clear, low-friction ask. Either request a brief "
-        "15-minute call, or ask whether the team is open to new grad "
+        "Make a clear, low-friction ask in the same sentence. Either request "
+        "a brief 15-minute call, or ask whether the team is open to new grad "
         "applications. Keep it casual and confident.\n\n"
     )
 
@@ -462,8 +576,17 @@ def _build_job_system_prompt(job_title: str) -> str:
         "You will produce THREE separate paragraphs as structured output "
         "fields: 'opening', 'experience', and 'ask'. Each field becomes its "
         "own paragraph in the final email. Do NOT merge content across fields.\n\n"
+        "Keep the final email concise: aim for 120-170 words before the "
+        "greeting and signature. Prefer 5 total sentences: 2 opening, "
+        "2 experience, and 1 ask.\n\n"
+        "SOURCE BOUNDARY: Job/company context describes the recipient company "
+        "and the open role. Candidate experience describes Adish only. Use the "
+        "provided candidate evidence as the only source for Adish's past "
+        "employers, roles, projects, technologies, and metrics. NEVER say "
+        "Adish worked at the recipient company unless the candidate evidence "
+        "explicitly names that company as an allowed past employer.\n\n"
         "===== PARAGRAPH 1 — OPENING (field: opening) =====\n\n"
-        "Write 2-3 sentences.\n"
+        "Write exactly 2 concise sentences.\n"
         "Sentence 1: Introduce yourself. You are Adish Shah, a Computer "
         "Engineering student at the University of Waterloo.\n"
         f"Sentence 2: Immediately reference the specific job posting "
@@ -478,24 +601,23 @@ def _build_job_system_prompt(job_title: str) -> str:
         "recipient know exactly which posting you are referencing.\n\n"
         "===== PARAGRAPH 2 — EXPERIENCE + FIT (field: experience) =====\n\n"
         "Write 2-3 sentences.\n"
-        "Sentence 3: Describe your most relevant internship experience and "
-        "what you built, using the provided experience summary. Weave it in "
-        "naturally, do NOT copy-paste it verbatim.\n"
+        "Sentence 3: Describe your most relevant internship experience and, "
+        "when useful, one resume project from the provided candidate evidence. "
+        "Weave it in naturally, do NOT copy-paste it verbatim.\n"
         "Sentence 4: State at least one concrete, quantifiable impact from "
-        "that experience (a number, percentage, scale metric, or measurable "
-        "outcome). This MUST come from the provided experience summary.\n"
+        "that evidence (a number, percentage, scale metric, or measurable "
+        "outcome). This MUST come from the provided candidate evidence.\n"
         "Sentence 5: Connect your experience directly to the requirements or "
         "responsibilities listed in the job posting. Explain WHY the skills "
-        "and results from your internship make you a strong fit for THIS "
+        "and results from your resume evidence make you a strong fit for THIS "
         "specific role and team.\n\n"
         "===== PARAGRAPH 3 — ASK (field: ask) =====\n\n"
-        "Write 1-2 sentences.\n"
+        "Write exactly 1 concise sentence.\n"
         f"Sentence 6: State that you are actively looking for full-time "
         "Software Engineering roles. Mention that you plan to apply (or have "
-        "already applied) through the posting.\n"
-        "Sentence 7: Make a clear, low-friction ask. Ask whether they could "
-        "connect you with the hiring manager, or request a brief 15-minute "
-        "chat to discuss how your background could support the team. "
+        "already applied) through the posting. Make a clear, low-friction ask "
+        "in the same sentence, either asking whether they could connect you "
+        "with the hiring manager or requesting a brief 15-minute chat. "
         "Keep it casual and confident.\n\n"
     )
 
@@ -505,6 +627,8 @@ _WRITE_STYLE_RULES = (
     "- Write like a real person sending a thoughtful email, not a template "
     "or a language model. Vary sentence length. Mix short punchy sentences "
     "with longer ones.\n"
+    "- Keep the email tight. Do not add extra setup, disclaimers, or repeated "
+    "fit sentences once the point is clear.\n"
     "- Be professional, direct, and confident. Write as a peer reaching "
     "out, not someone begging for a job.\n"
     "- Use natural connectors: 'I noticed', 'Figured I would reach out', "
@@ -518,6 +642,16 @@ _WRITE_STYLE_RULES = (
     "- NEVER use semicolons.\n"
     "- NEVER use bullet points, numbered lists, or any list formatting.\n"
     "- Write in flowing prose only.\n\n"
+    "===== SOURCE ACCURACY RULES =====\n\n"
+    "- Treat the recipient company as the outreach target, not as Adish's "
+    "past employer.\n"
+    "- Candidate work, projects, technologies, and metrics must come only "
+    "from the Candidate's Most Relevant Experience block.\n"
+    "- Company context and job descriptions may be used only for the company "
+    "hook and the fit connection.\n"
+    "- Never write 'During my time at [recipient company]', 'At [recipient "
+    "company], as...', or any wording that implies Adish already worked "
+    "there unless the candidate evidence explicitly says so.\n\n"
     "===== CRITICAL FORMATTING =====\n\n"
     "- Each output field (opening, experience, ask) becomes a SEPARATE "
     "paragraph in the final email. Write each field as a self-contained "
@@ -559,6 +693,7 @@ def write_node(state: OutreachState) -> dict:
         lead = state.get("lead") or {}
         lead_name = lead.get("name", "")
         lead_position = lead.get("position", "")
+        target_company = state["company_name"]
 
         llm = _get_email_llm(temperature=0.7)
         structured_llm = llm.with_structured_output(ColdEmail)
@@ -566,7 +701,7 @@ def write_node(state: OutreachState) -> dict:
         recipient_desc = f"{lead_name}"
         if lead_position:
             recipient_desc += f", {lead_position}"
-        recipient_desc += f" at {state['company_name']}"
+        recipient_desc += f" at {target_company}"
 
         job_title = (state.get("job_title") or "").strip()
         has_job_context = bool(job_title)
@@ -578,9 +713,12 @@ def write_node(state: OutreachState) -> dict:
 
         human_parts = [
             f"Recipient: {recipient_desc}",
+            f"Recipient Company Boundary: {target_company} is the outreach "
+            "target, not Adish's past employer or project owner.",
             f"Company Industry & Tech: {state['company_industry']}",
             f"Company Context: {state['company_context'][:1500]}",
-            f"Candidate's Most Relevant Experience:\n{state['selected_internship']}",
+            "Candidate's Most Relevant Experience (only source for Adish's "
+            f"past work/projects/metrics):\n{state['selected_internship']}",
         ]
         if has_job_context:
             job_desc = (state.get("job_description") or "")[:1500]
@@ -597,6 +735,39 @@ def write_node(state: OutreachState) -> dict:
         ]
         raw = structured_llm.invoke(messages)
         email = raw if isinstance(raw, ColdEmail) else ColdEmail.model_validate(raw)
+        if _mentions_target_as_past_company(email.experience, target_company):
+            logger.warning(
+                "[write] Draft for %s implied candidate worked there; retrying",
+                target_company,
+            )
+            repair_messages = [
+                SystemMessage(
+                    content=(
+                        system_content
+                        + "\n\nFINAL SOURCE ACCURACY CORRECTION:\n"
+                        + f"The previous draft incorrectly implied Adish worked "
+                        f"at {target_company}. {target_company} is only the "
+                        "recipient company. Rewrite the experience paragraph "
+                        "so it names the real resume source company/project "
+                        "from the candidate evidence and keeps the company/job "
+                        "context only as a fit connection."
+                    )
+                ),
+                HumanMessage(content="\n".join(human_parts)),
+            ]
+            raw = structured_llm.invoke(repair_messages)
+            email = raw if isinstance(raw, ColdEmail) else ColdEmail.model_validate(raw)
+            if _mentions_target_as_past_company(email.experience, target_company):
+                logger.warning(
+                    "[write] Retry for %s still contained target-company employment phrasing",
+                    target_company,
+                )
+                cleaned_experience = _without_target_employment_claim_sentences(
+                    email.experience,
+                    target_company,
+                )
+                if cleaned_experience:
+                    email.experience = cleaned_experience
 
         # Assemble body from three structured paragraphs
         paragraphs = [

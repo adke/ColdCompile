@@ -172,7 +172,7 @@ function DashboardBody() {
 
   useEffect(() => {
     if (cycleProgress?.phase !== "complete") return
-    const timeout = window.setTimeout(() => setCycleProgress(null), 8000)
+    const timeout = window.setTimeout(() => setCycleProgress(null), 3000)
     return () => window.clearTimeout(timeout)
   }, [cycleProgress?.cycle, cycleProgress?.phase])
 

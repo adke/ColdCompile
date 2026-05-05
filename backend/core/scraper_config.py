@@ -35,11 +35,11 @@ _DEFAULTS: dict = {
         "SDE new graduate",
         "software development engineer I",
     ],
-    "location": "San Francisco, California",
+    "location": "New York, New York",
     "sites": ["linkedin", "indeed", "glassdoor", "zip_recruiter"],
     "interval_minutes": 30,
     # JobSpy applies this per site; higher values pull more rows per query before dedup.
-    "results_per_query": 30,
+    "results_per_query": 50,
     # Wider recency window pulls more distinct postings; relevance is unchanged.
     "hours_old": 168,
     "target_role": "University Recruiter",

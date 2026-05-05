@@ -44,7 +44,7 @@ const NODE_RUNNING_NOTES: Record<NodeResult["name"], string> = {
   classify: "Ollama · keyword gate",
   discover_contacts: "Hunter → Serper → Tavily",
   verify: "MyEmailVerifier",
-  resume: "Matching best internship",
+  resume: "Matching resume evidence",
   write: "OpenRouter · drafting",
   gmail: "Creating Gmail draft",
 }

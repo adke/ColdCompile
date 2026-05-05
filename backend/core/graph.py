@@ -44,7 +44,7 @@ NODE_NOTES: dict[NodeName, str] = {
     "classify": "Ollama \u00b7 keyword gate",
     "discover_contacts": "Hunter \u2192 Serper \u2192 Tavily",
     "verify": "MyEmailVerifier",
-    "resume": "Matching best internship",
+    "resume": "Matching resume evidence",
     "write": "OpenRouter \u00b7 drafting",
     "gmail": "Creating Gmail draft",
 }
