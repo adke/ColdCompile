@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import type { ReactNode } from "react"
 import {
   LayoutDashboard,
   Briefcase,
@@ -9,7 +10,6 @@ import {
   FileSpreadsheet,
   CalendarClock,
   Settings,
-  Github,
   Zap,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -22,10 +22,9 @@ const NAV = [
   { href: "/contacts", label: "Contacts", icon: UsersRound },
   { href: "/csv", label: "CSV Run", icon: FileSpreadsheet },
   { href: "/scraper", label: "Scraper", icon: CalendarClock },
-  { href: "/settings", label: "Settings", icon: Settings },
 ]
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({ children }: { children: ReactNode }) {
   return (
     <GlobalEventsProvider>
       <Shell>{children}</Shell>
@@ -33,7 +32,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   )
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
 
   return (
@@ -98,47 +97,42 @@ function Shell({ children }: { children: React.ReactNode }) {
           </ul>
         </nav>
 
-        <div className="border-t border-border p-4">
-          <div className="rounded-lg bg-accent p-3.5">
-            <div
-              className="flex items-center gap-2 text-xs font-semibold text-foreground"
-              style={{ letterSpacing: "-0.01em" }}
-            >
-              <span className="relative flex size-2">
-                <span
-                  className="absolute inline-flex size-full rounded-full bg-primary/70"
-                />
-                <span
-                  className="relative inline-flex size-2 rounded-full bg-primary"
-                />
-              </span>
-              <span>Scraper ready</span>
-            </div>
-            <p className="mt-2 text-[13px] text-muted-foreground">
-              Run scrape cycles manually from the dashboard.
-            </p>
-          </div>
-
-          <a
-            href="https://github.com/"
-            target="_blank"
-            rel="noreferrer"
-            className="mt-3 flex items-center justify-between rounded-lg px-2 py-2 text-xs text-muted-foreground transition-all hover:bg-accent hover:text-foreground"
-            style={{ transitionTimingFunction: "cubic-bezier(0.16, 1, 0.3, 1)" }}
-          >
-            <span className="flex items-center gap-2">
-              <Github className="size-4 magnetic-icon" strokeWidth={1.5} /> ColdCompile
-            </span>
-            <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[10px]">
-              main
-            </span>
-          </a>
-        </div>
+        <SidebarFooter pathname={pathname} />
       </aside>
 
       <main className="relative z-0 flex min-h-screen w-full flex-col page-transition">
         {children}
       </main>
+    </div>
+  )
+}
+
+function SidebarFooter({ pathname }: { pathname: string }) {
+  const settingsActive = pathname.startsWith("/settings")
+
+  return (
+    <div className="border-t border-border p-4">
+      <Link
+        href="/settings"
+        className={cn(
+          "flex items-center gap-3 rounded-lg px-3 py-2.5 text-[14px] font-medium transition-all duration-200",
+          settingsActive
+            ? "bg-primary/10 text-primary"
+            : "text-muted-foreground hover:bg-accent hover:text-foreground",
+        )}
+        style={{ transitionTimingFunction: "cubic-bezier(0.16, 1, 0.3, 1)" }}
+        aria-current={settingsActive ? "page" : undefined}
+      >
+        <Settings
+          className={cn(
+            "size-[18px] magnetic-icon",
+            settingsActive ? "text-primary" : "text-muted-foreground",
+          )}
+          strokeWidth={1.75}
+          aria-hidden
+        />
+        <span>Settings</span>
+      </Link>
     </div>
   )
 }
