@@ -61,18 +61,14 @@ function Shell({ children }: { children: React.ReactNode }) {
 
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
-            {NAV.map((item, index) => {
+            {NAV.map((item) => {
               const active =
                 item.href === "/"
                   ? pathname === "/"
                   : pathname.startsWith(item.href)
               const Icon = item.icon
               return (
-                <li
-                  key={item.href}
-                  className="stagger-reveal"
-                  style={{ animationDelay: `${index * 20}ms` }}
-                >
+                <li key={item.href}>
                   <Link
                     href={item.href}
                     className={cn(
