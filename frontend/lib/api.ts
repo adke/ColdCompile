@@ -28,6 +28,13 @@ const SSE_BASE =
   process.env.NEXT_PUBLIC_API_BASE ??
   "http://localhost:8000"
 
+// Long-running requests (LLM compose can take ~40s due to local model calls)
+// must bypass the Next.js rewrite proxy: it aborts the upstream connection
+// after ~30s and returns a bare "500 Internal Server Error", even though the
+// backend completes successfully. Hit the backend directly instead — CORS is
+// configured server-side for the dev origins.
+const DIRECT_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000"
+
 export class ApiError extends Error {
   status: number
   body: unknown
@@ -40,15 +47,17 @@ export class ApiError extends Error {
 
 async function request<T>(
   path: string,
-  init?: RequestInit & { json?: unknown },
+  init?: RequestInit & { json?: unknown; direct?: boolean },
 ): Promise<T> {
-  const headers = new Headers(init?.headers)
-  let body = init?.body
-  if (init?.json !== undefined) {
+  const { json, direct, ...rest } = init ?? {}
+  const headers = new Headers(rest.headers)
+  let body = rest.body
+  if (json !== undefined) {
     headers.set("Content-Type", "application/json")
-    body = JSON.stringify(init.json)
+    body = JSON.stringify(json)
   }
-  const res = await fetch(`${BASE}${path}`, { ...init, headers, body })
+  const base = direct ? DIRECT_BASE : BASE
+  const res = await fetch(`${base}${path}`, { ...rest, headers, body })
   if (!res.ok) {
     let payload: unknown = null
     try {
@@ -210,7 +219,13 @@ export const outreach = {
       json: body,
     }),
   compose: (body: ComposeInput) =>
-    request<ComposeResp>("/api/outreach/compose", { method: "POST", json: body }),
+    // `direct: true` bypasses the Next.js rewrite proxy (~30s timeout) since
+    // composing can take ~40s; the request goes straight to the backend.
+    request<ComposeResp>("/api/outreach/compose", {
+      method: "POST",
+      json: body,
+      direct: true,
+    }),
   draft: (body: DraftInput) =>
     request<{ contact: OutreachContact; gmail_draft_id: string }>(
       "/api/outreach/draft",
