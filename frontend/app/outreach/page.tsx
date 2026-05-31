@@ -17,6 +17,7 @@ import {
   Copy,
   History,
   Inbox,
+  LayoutTemplate,
   Loader2,
   Mail,
   PenLine,
@@ -41,6 +42,103 @@ const TEXTAREA_CLASS =
 
 type StatusFilter = "all" | "contacted" | "uncontacted" | "bounced"
 type DetailTab = "compose" | "history"
+
+type PromptTemplate = {
+  id: string
+  title: string
+  description: string
+  /** Which compose modes this template is relevant for. */
+  applies: OutreachTouchKind | "both"
+  prompt: string
+}
+
+// Hardcoded starter prompts for the compose panel. These are intentionally
+// kept in the frontend for now; a full prompt library backed by the backend
+// will replace this later. The initial-mode prompts follow Adish's cold-email
+// drafting playbook, and are layered on top of the backend system prompt as
+// high-priority "additional instructions".
+const PROMPT_TEMPLATES: PromptTemplate[] = [
+  {
+    id: "specific-role",
+    title: "Specific role + job link",
+    description: "Anchor on a role I applied to and its posting.",
+    applies: "initial",
+    prompt:
+      "I'm reaching out about a specific role I've applied for.\nJob Title: [INSERT_JOB_TITLE]\nJob Link: [INSERT_JOB_LINK]\n\nReference this exact role and link naturally in the opening, and tie my interest to one concrete thing this company builds. Map my single most relevant internship (and optionally one project) directly onto the core requirements of this posting so it's clear I've already solved a similar problem, and include a real outcome rather than a list of tasks. Keep it to 4-5 sentences across 2-3 short paragraphs, note that my resume is attached, and close with a soft, low-pressure ask to stay on their radar for this role.",
+  },
+  {
+    id: "general-newgrad",
+    title: "General new-grad interest",
+    description: "No specific role — broad full-time SWE interest.",
+    applies: "initial",
+    prompt:
+      "No specific role for this one — this is general full-time new grad software engineering interest. Open with who I am (fourth-year Computer Engineering student at the University of Waterloo) and one genuine, company-specific reason I'm interested in what they're building. Highlight one relevant internship with a concrete outcome, and only add one project if it clearly strengthens the fit. Keep it to 4-5 sentences, mention my attached resume, and close with a warm, low-pressure note about staying on their radar for full-time new grad software engineering roles.",
+  },
+  {
+    id: "recipient-recruiter",
+    title: "Recruiter / talent lead",
+    description: "Polished, role-fit focused, professional CTA.",
+    applies: "initial",
+    prompt:
+      "The recipient is a recruiter or talent lead, so keep the tone polished and straightforward and focus on role fit. Lead with clear interest in the position, point to one relevant internship with a concrete outcome that matches what the role needs, mention my attached resume, and end with a professional, low-pressure ask to connect or be pointed in the right direction. 4-5 sentences max.",
+  },
+  {
+    id: "recipient-founder",
+    title: "Founder / co-founder",
+    description: "Confident, entrepreneurial, product + ownership.",
+    applies: "initial",
+    prompt:
+      "The recipient is a founder or co-founder, so the tone should be confident, direct, and slightly entrepreneurial. Emphasize genuine interest in the product, ability to build quickly, ownership, and startup-style engineering. Anchor on one relevant internship or project with real impact that maps to what they're building. Keep it to 4-5 sentences, mention my attached resume, and close with a soft ask to stay on their radar.",
+  },
+  {
+    id: "recipient-cto",
+    title: "CTO / engineering leader",
+    description: "Technical but concise; systems & AI alignment.",
+    applies: "initial",
+    prompt:
+      "The recipient is a CTO or engineering leader, so the tone should be technical but concise. Emphasize technical relevance, engineering ownership, and AI/systems or product-engineering experience that aligns with their technical direction. Use precise phrasing from one relevant internship or project that proves I've solved a similar problem, with a clear outcome. 4-5 sentences max, mention my attached resume, and end with a low-pressure ask to connect.",
+  },
+  {
+    id: "recipient-engineer",
+    title: "Software / founding engineer",
+    description: "Conversational; shared technical curiosity.",
+    applies: "initial",
+    prompt:
+      "The recipient is a software engineer or founding engineer, so the tone should be conversational and respectful. Lead with genuine curiosity about what they're building and a shared technical interest, then mention one relevant hands-on engineering experience with a concrete outcome. Keep it to 4-5 sentences, mention my attached resume, and close with a soft request to connect or be pointed in the right direction.",
+  },
+  {
+    id: "gentle-nudge",
+    title: "Gentle nudge",
+    description: "Polite reminder that restates my interest.",
+    applies: "follow_up",
+    prompt:
+      "Write a short, polite follow-up to my previous email. Acknowledge they're busy, restate my interest in one sentence, and gently repeat the ask. Keep it under 80 words and warm in tone.",
+  },
+  {
+    id: "new-value",
+    title: "Add new value",
+    description: "Share an update so it isn't a repeat.",
+    applies: "follow_up",
+    prompt:
+      "Follow up by sharing something new since my last email — a relevant update, a useful article, or recent progress on a project — so the message adds value instead of just repeating the previous ask.",
+  },
+  {
+    id: "quick-question",
+    title: "Quick question",
+    description: "One easy-to-answer question to re-engage.",
+    applies: "follow_up",
+    prompt:
+      "Follow up with a single, specific, easy-to-answer question that re-engages the conversation without requiring much effort to reply. Keep it light and brief.",
+  },
+  {
+    id: "final-check-in",
+    title: "Final check-in",
+    description: "No-pressure last touch that keeps the door open.",
+    applies: "follow_up",
+    prompt:
+      "Write a brief, no-pressure final follow-up. Make it easy to say no, let them know I'll stop reaching out for now, but keep the door open for the future. Stay gracious and concise.",
+  },
+]
 
 const STATUS_LABELS: Record<StatusFilter, string> = {
   all: "All",
@@ -937,6 +1035,21 @@ function ComposePanel({
   copied: string | null
   onCopy: (key: string, text: string) => void
 }) {
+  const [templatesOpen, setTemplatesOpen] = useState(true)
+
+  const templates = useMemo(
+    () =>
+      PROMPT_TEMPLATES.filter(
+        (t) => t.applies === mode || t.applies === "both",
+      ),
+    [mode],
+  )
+
+  const applyTemplate = (template: PromptTemplate) => {
+    // Toggle off if the same template is already applied verbatim.
+    onPromptChange(prompt.trim() === template.prompt ? "" : template.prompt)
+  }
+
   return (
     <div className="flex flex-col">
       <div className="mb-3 inline-flex w-fit rounded-lg border border-border p-0.5">
@@ -946,6 +1059,69 @@ function ComposePanel({
         <ModeButton active={mode === "follow_up"} onClick={() => onModeChange("follow_up")}>
           Follow-up
         </ModeButton>
+      </div>
+
+      <div className="mb-3 overflow-hidden rounded-lg border border-border bg-background/40">
+        <button
+          type="button"
+          onClick={() => setTemplatesOpen((o) => !o)}
+          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-accent/60"
+          aria-expanded={templatesOpen}
+        >
+          <span className="flex items-center gap-1.5 text-xs font-semibold">
+            <LayoutTemplate className="size-3.5 text-primary" />
+            Prompt templates
+            <span className="font-mono text-[10px] font-normal text-muted-foreground">
+              {templates.length}
+            </span>
+          </span>
+          <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            {mode === "follow_up" ? "Follow-up" : "Initial"}
+            <ChevronDown
+              className={cn(
+                "size-4 transition-transform",
+                templatesOpen ? "" : "-rotate-90",
+              )}
+            />
+          </span>
+        </button>
+
+        {templatesOpen ? (
+          <div className="border-t border-border p-2">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {templates.map((t) => {
+                const active = prompt.trim() === t.prompt
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => applyTemplate(t)}
+                    aria-pressed={active}
+                    className={cn(
+                      "flex flex-col gap-0.5 rounded-md border px-2.5 py-2 text-left transition-colors",
+                      active
+                        ? "border-primary/40 bg-primary/5"
+                        : "border-border bg-card hover:border-primary/30 hover:bg-accent",
+                    )}
+                  >
+                    <span className="flex items-center justify-between gap-2 text-xs font-medium">
+                      <span className="truncate">{t.title}</span>
+                      {active ? (
+                        <Check className="size-3 shrink-0 text-primary" />
+                      ) : null}
+                    </span>
+                    <span className="text-[11px] leading-snug text-muted-foreground">
+                      {t.description}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+            <p className="mt-2 px-0.5 text-[10px] text-muted-foreground">
+              Click a template to fill the prompt below, then tweak it before generating.
+            </p>
+          </div>
+        ) : null}
       </div>
 
       <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
