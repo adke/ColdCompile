@@ -11,6 +11,8 @@ import type {
   ContactedHistory,
   CsvTarget,
   NodeResult,
+  OutreachContact,
+  OutreachTouchKind,
   RunStats,
   ScrapedJob,
   ScraperConfig,
@@ -160,6 +162,60 @@ export const contacts = {
   flat: () =>
     request<(ContactedEntry & { company: string })[]>("/api/contacts/flat"),
   exportUrl: () => `${BASE}/api/contacts/export`,
+}
+
+// ---------- Outreach --------------------------------------------------------
+
+export interface ComposeResp {
+  subject: string
+  body: string
+  domain?: string
+}
+
+export interface AddContactInput {
+  company: string
+  name: string
+  email: string
+  position?: string
+  domain?: string
+}
+
+export interface ComposeInput {
+  company: string
+  name?: string
+  email?: string
+  position?: string
+  domain?: string
+  mode: OutreachTouchKind
+  prompt?: string
+}
+
+export interface DraftInput {
+  company: string
+  name?: string
+  email: string
+  position?: string
+  domain?: string
+  subject: string
+  body: string
+  mode: OutreachTouchKind
+  prompt?: string | null
+}
+
+export const outreach = {
+  list: () => request<OutreachContact[]>("/api/outreach/contacts"),
+  addContact: (body: AddContactInput) =>
+    request<OutreachContact>("/api/outreach/contacts", {
+      method: "POST",
+      json: body,
+    }),
+  compose: (body: ComposeInput) =>
+    request<ComposeResp>("/api/outreach/compose", { method: "POST", json: body }),
+  draft: (body: DraftInput) =>
+    request<{ contact: OutreachContact; gmail_draft_id: string }>(
+      "/api/outreach/draft",
+      { method: "POST", json: body },
+    ),
 }
 
 // ---------- CSV batch -------------------------------------------------------

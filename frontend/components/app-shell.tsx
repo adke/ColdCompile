@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Briefcase,
   UsersRound,
+  Send,
   FileSpreadsheet,
   CalendarClock,
   Settings,
@@ -20,6 +21,7 @@ const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/jobs", label: "Jobs", icon: Briefcase },
   { href: "/contacts", label: "Contacts", icon: UsersRound },
+  { href: "/outreach", label: "Outreach", icon: Send },
   { href: "/csv", label: "CSV Run", icon: FileSpreadsheet },
   { href: "/scraper", label: "Scraper", icon: CalendarClock },
 ]

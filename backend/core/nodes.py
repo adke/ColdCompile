@@ -218,19 +218,23 @@ def _extract_domain(urls: list[str], company_name: str = "") -> str:
 # ---------------------------------------------------------------------------
 # Node 1: Research — Tavily web search for company tech context
 # ---------------------------------------------------------------------------
-def research_node(state: OutreachState) -> dict:
-    company = state["company_name"]
-    logger.info("[research] Starting for %s", company)
+def research_company(company: str, explicit_domain: str = "") -> dict:
+    """Fetch company research context + domain (cache-first, Tavily fallback).
+
+    Shared by `research_node` (the pipeline) and the outreach compose flow. When
+    the company is not in the cache, performs the same Tavily search the pipeline
+    uses and writes the result back to the cache.
+    """
+    explicit = normalize_email_domain(explicit_domain or "")
     try:
         cache_key = f"{company} research"
         cached = read_cache("tavily", cache_key, ttl_hours=RESEARCH_TTL)
         if cached:
             logger.info("[research] Using cached research for %s", company)
             cached_domain = normalize_email_domain(cached.get("domain", ""))
-            domain = normalize_email_domain(state.get("company_domain") or "") or cached_domain
             return {
                 "company_context": cached.get("context", ""),
-                "company_domain": domain,
+                "company_domain": explicit or cached_domain,
             }
 
         logger.info("[tavily] API call -> research search for '%s'", company)
@@ -247,8 +251,8 @@ def research_node(state: OutreachState) -> dict:
 
         urls = [r.get("url", "") for r in results]
         extracted_domain = _extract_domain(urls, company)
-        # Preserve explicit domain from targets.csv if already set
-        domain = normalize_email_domain(state.get("company_domain") or "") or extracted_domain
+        # Preserve explicit domain (targets.csv / manual contact) if already set
+        domain = explicit or extracted_domain
         logger.info("[research] Got %d results for %s (domain: %s)", len(results), company, domain or "none")
 
         write_cache("tavily", cache_key, {"context": context, "domain": domain})
@@ -256,7 +260,13 @@ def research_node(state: OutreachState) -> dict:
         return {"company_context": context, "company_domain": domain}
     except Exception as e:
         logger.error("[research] Error for %s: %s", company, e)
-        return {"company_context": "", "company_domain": ""}
+        return {"company_context": "", "company_domain": explicit}
+
+
+def research_node(state: OutreachState) -> dict:
+    company = state["company_name"]
+    logger.info("[research] Starting for %s", company)
+    return research_company(company, state.get("company_domain") or "")
 
 
 # ---------------------------------------------------------------------------
@@ -802,6 +812,39 @@ def write_node(state: OutreachState) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Email assembly + Gmail draft helpers (shared by gmail_node and outreach API)
+# ---------------------------------------------------------------------------
+def assemble_email_body(lead_name: str, core_body: str) -> str:
+    """Wrap the LLM-written paragraphs with the greeting + standard signature.
+
+    Produces the full email text exactly as it appears in the Gmail draft, so
+    copy-to-clipboard and the created draft are identical.
+    """
+    first_name = lead_name.split()[0] if lead_name else "there"
+    signature = (
+        "Best Regards,\n"
+        "Adish Shah\n"
+        f"Website: {_CANDIDATE_WEBSITE}\n"
+        f"LinkedIn: {_CANDIDATE_LINKEDIN}"
+    )
+    return f"Hi {first_name},\n\n{core_body}\n\n{signature}"
+
+
+def create_gmail_draft(to: str, subject: str, body: str) -> str:
+    """Create a Gmail draft and return its id. `body` is used verbatim."""
+    service = _get_gmail_service()
+    msg = EmailMessage()
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(body)
+    encoded = base64.urlsafe_b64encode(msg.as_bytes()).decode()
+    response = service.users().drafts().create(
+        userId="me", body={"message": {"raw": encoded}}
+    ).execute()
+    return str(response.get("id") or "")
+
+
+# ---------------------------------------------------------------------------
 # Node 7: Gmail — Create draft in Gmail
 # ---------------------------------------------------------------------------
 def gmail_node(state: OutreachState) -> dict:
@@ -811,30 +854,12 @@ def gmail_node(state: OutreachState) -> dict:
         lead_email = lead.get("email", "")
         lead_name = lead.get("name", "")
 
-        service = _get_gmail_service()
-
-        msg = EmailMessage()
-        msg["To"] = lead_email
-        msg["Subject"] = (
+        subject = (
             state.get("email_subject")
             or f"UWaterloo CE Grad -- SWE Interest at {state['company_name']}"
         )
-
-        first_name = lead_name.split()[0] if lead_name else "there"
-        signature = (
-            "Best Regards,\n"
-            "Adish Shah\n"
-            f"Website: {_CANDIDATE_WEBSITE}\n"
-            f"LinkedIn: {_CANDIDATE_LINKEDIN}"
-        )
-        body = f"Hi {first_name},\n\n{state['email_draft']}\n\n{signature}"
-        msg.set_content(body)
-
-        encoded = base64.urlsafe_b64encode(msg.as_bytes()).decode()
-        response = service.users().drafts().create(
-            userId="me", body={"message": {"raw": encoded}}
-        ).execute()
-        draft_id = str(response.get("id") or "")
+        body = assemble_email_body(lead_name, state["email_draft"])
+        draft_id = create_gmail_draft(lead_email, subject, body)
 
         logger.info("[gmail] Draft created for %s <%s> (id=%s)", lead_name, lead_email, draft_id or "?")
         return {"status": "drafted", "gmail_draft_id": draft_id}
@@ -842,3 +867,133 @@ def gmail_node(state: OutreachState) -> dict:
     except Exception as e:
         logger.error("[gmail] Error for %s: %s", state["company_name"], e)
         return {"status": "drafted"}
+
+
+# ---------------------------------------------------------------------------
+# Outreach compose — initial / follow-up drafting for a known contact
+# ---------------------------------------------------------------------------
+def _build_followup_system_prompt() -> str:
+    """System prompt for a short follow-up to someone already emailed once."""
+    return (
+        "You are writing a SHORT, polite FOLLOW-UP email from Adish Shah to a "
+        "hiring decision-maker he has ALREADY emailed once before. The previous "
+        "email is provided for context. Your goal: gently resurface the earlier "
+        "note, add one concrete reason to reply, and make a low-friction ask. "
+        "Keep it noticeably shorter than a first-touch email.\n\n"
+        "You will produce THREE separate paragraph fields: 'opening', "
+        "'experience', and 'ask'. Each becomes its own paragraph in the final "
+        "email. Do NOT merge content across fields.\n\n"
+        "Keep the WHOLE email under 90 words.\n\n"
+        "SOURCE BOUNDARY: Company context describes the recipient company. "
+        "Candidate experience describes Adish only, sourced from the provided "
+        "candidate evidence. NEVER say Adish worked at the recipient company "
+        "unless the candidate evidence explicitly names that company as an "
+        "allowed past employer.\n\n"
+        "===== PARAGRAPH 1 - OPENING (field: opening) =====\n\n"
+        "Write exactly 1-2 sentences. Reference that you reached out previously "
+        "(for example 'I wanted to follow up on my note from last week') and "
+        "restate in one clause your interest in full-time Software Engineering "
+        "roles at the company. Do NOT include any greeting.\n\n"
+        "===== PARAGRAPH 2 - VALUE (field: experience) =====\n\n"
+        "Write 1-2 sentences. Add ONE concrete, fresh reason to engage: a "
+        "specific resume metric or project from the candidate evidence, or a "
+        "specific company detail. Honor the additional instructions from Adish "
+        "if provided. Do NOT repeat the previous email verbatim.\n\n"
+        "===== PARAGRAPH 3 - ASK (field: ask) =====\n\n"
+        "Write exactly 1 sentence: a casual, low-friction ask (a quick 15-minute "
+        "chat, or whether they are open to new grad applications). Do NOT "
+        "include any sign-off.\n\n"
+    )
+
+
+def compose_email(
+    *,
+    mode: str,
+    company: str,
+    lead: dict,
+    company_context: str,
+    company_industry: str,
+    resume_evidence: str,
+    prior_touches: list[dict] | None = None,
+    user_prompt: str = "",
+) -> dict:
+    """Draft an initial or follow-up email for a known contact.
+
+    Returns ``{"subject", "body"}`` where ``body`` is the FULL email text
+    (greeting + paragraphs + signature), ready to copy or save as a draft.
+    """
+    lead_name = lead.get("name", "")
+    lead_position = lead.get("position", "")
+
+    recipient_desc = f"{lead_name}" if lead_name else "the recipient"
+    if lead_position:
+        recipient_desc += f", {lead_position}"
+    recipient_desc += f" at {company}"
+
+    llm = _get_email_llm(temperature=0.7)
+    structured_llm = llm.with_structured_output(ColdEmail)
+
+    if mode == "follow_up":
+        system_content = _build_followup_system_prompt() + _WRITE_STYLE_RULES
+    else:
+        system_content = _build_generic_system_prompt() + _WRITE_STYLE_RULES
+
+    human_parts = [
+        f"Recipient: {recipient_desc}",
+        f"Recipient Company Boundary: {company} is the outreach target, not "
+        "Adish's past employer or project owner.",
+        f"Company Industry & Tech: {company_industry or 'Unknown'}",
+        f"Company Context: {(company_context or '')[:1500]}",
+        "Candidate's Most Relevant Experience (only source for Adish's past "
+        f"work/projects/metrics):\n{resume_evidence}",
+    ]
+    if (user_prompt or "").strip():
+        human_parts.append(
+            "\nAdditional instructions from Adish (high priority, follow "
+            f"these):\n{user_prompt.strip()}"
+        )
+    if mode == "follow_up" and prior_touches:
+        prev = next(
+            (t for t in reversed(prior_touches) if (t.get("body") or "").strip()),
+            None,
+        )
+        if prev:
+            human_parts.append(
+                f"\nPrevious email already sent to this person on "
+                f"{prev.get('date', '')}:\n"
+                f"Subject: {prev.get('subject', '')}\n{prev.get('body', '')}"
+            )
+
+    messages = [
+        SystemMessage(content=system_content),
+        HumanMessage(content="\n".join(human_parts)),
+    ]
+    raw = structured_llm.invoke(messages)
+    email = raw if isinstance(raw, ColdEmail) else ColdEmail.model_validate(raw)
+
+    if _mentions_target_as_past_company(email.experience, company):
+        cleaned = _without_target_employment_claim_sentences(email.experience, company)
+        if cleaned:
+            email.experience = cleaned
+
+    paragraphs = [email.opening.strip(), email.experience.strip(), email.ask.strip()]
+    paragraphs[0] = re.sub(
+        r"^(Hi|Hello|Dear|Hey)\s+[^,\n]*[,]?\s*\n*",
+        "", paragraphs[0], count=1, flags=re.IGNORECASE,
+    ).strip()
+    paragraphs[-1] = re.sub(
+        r"\n\s*(Best( Regards)?|Regards|Sincerely|Cheers|Warm(ly| regards)|Thank you)"
+        r"[,]?\s*\n.*$",
+        "", paragraphs[-1], flags=re.IGNORECASE | re.DOTALL,
+    ).strip()
+
+    core_body = "\n\n".join(p for p in paragraphs if p)
+    core_body = core_body.replace("\u2014", ", ").replace("\u2013", ", ").replace(" - ", ", ")
+
+    subject = email.subject.strip()
+    subject = subject.replace("\u2014", " ").replace("\u2013", " ").replace(" - ", " ")
+    subject = subject.replace(" | ", " ").replace(" / ", " ")
+    subject = re.sub(r"\s{2,}", " ", subject).strip()
+
+    body = assemble_email_body(lead_name, core_body)
+    return {"subject": subject, "body": body}

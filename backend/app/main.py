@@ -37,6 +37,7 @@ from .routers import (  # noqa: E402  (imports after env load)
     dashboard,
     events,
     jobs,
+    outreach,
     scraper,
     settings as settings_router,
 )
@@ -100,6 +101,7 @@ def create_app() -> FastAPI:
 
     app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
     app.include_router(contacts.router, prefix="/api/contacts", tags=["contacts"])
+    app.include_router(outreach.router, prefix="/api/outreach", tags=["outreach"])
     app.include_router(csv_batch.router, prefix="/api/csv", tags=["csv"])
     app.include_router(scraper.router, prefix="/api/scraper", tags=["scraper"])
     app.include_router(settings_router.router, prefix="/api/settings", tags=["settings"])

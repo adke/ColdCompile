@@ -244,10 +244,29 @@ def _append_contacted(contacted: dict, final_state: dict, trigger: str) -> bool:
         "email": email,
         "position": lead.get("position", ""),
         "source": lead.get("source", "unknown"),
+        "company_domain": final_state.get("company_domain", ""),
         "date": str(date.today()),
         "trigger": trigger,
+        "touches": [],
     }
     if status == "bounced":
         entry["status"] = "bounced"
+    else:
+        # Persist the drafted email as the contact's first "initial" touch so
+        # the Outreach page can show what was sent and seed future follow-ups.
+        from backend.core.nodes import assemble_email_body
+
+        core_body = final_state.get("email_draft", "") or ""
+        entry["touches"].append({
+            "id": f"t_{secrets.token_hex(4)}",
+            "kind": "initial",
+            "subject": final_state.get("email_subject", "") or "",
+            "body": assemble_email_body(lead.get("name", ""), core_body) if core_body else "",
+            "status": "draft",
+            "gmail_draft_id": final_state.get("gmail_draft_id"),
+            "prompt": None,
+            "date": str(date.today()),
+            "trigger": trigger,
+        })
     rows.append(entry)
     return True

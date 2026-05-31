@@ -86,6 +86,33 @@ export interface ContactedEntry {
 
 export type ContactedHistory = Record<string, ContactedEntry[]>
 
+export type OutreachTouchKind = "initial" | "follow_up"
+
+export interface OutreachTouch {
+  id: string
+  kind: OutreachTouchKind
+  subject: string
+  body: string
+  status: string
+  gmail_draft_id?: string | null
+  prompt?: string | null
+  date: string
+  trigger?: string
+}
+
+export interface OutreachContact {
+  company: string
+  name: string
+  email: string
+  position: string
+  source: string
+  domain: string
+  touches: OutreachTouch[]
+  touch_count: number
+  last_contacted: string
+  last_status: string
+}
+
 export interface RunStats {
   tavily_api_calls: number
   hunter_api_calls: number
